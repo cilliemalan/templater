@@ -33,15 +33,15 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 
 ### Parser
 
-- [ ] Require valid UTF-8 template bytes. Report line and column on every error.
-- [ ] The AST refers into the template buffer instead of copying text. Both belong to one render and are freed with it.
-- [ ] Output tags: `{{x}}`, `{{{x}}}`, `{{&x}}`. Comments: `{{! }}`, `{{!-- --}}`. Escapes: `\{{`.
-- [ ] Paths: dotted, `[segment]`, `this`, `../`, `@root`, `@index`, `@key`, `@first`, `@last`.
-- [ ] Literals (string, number, boolean, null, undefined), hash arguments, subexpressions.
-- [ ] Blocks: `if`, `unless`, `each`, `with`, plain `{{#x}}` sections, inverted `{{^x}}`, `else`, chained `else if` (and other helpers), block params (`as |item i|`).
-- [ ] Whitespace: `~` control and standalone-line stripping.
-- [ ] Parse errors for everything excluded: all partials (including inline), decorators, `log`, raw blocks. Also for unknown helpers and wrong argument counts. Never silently ignore.
-- [ ] Enforce the nesting limit (64) for blocks and subexpressions during parsing, so no template can overflow the stack.
+- [x] Require valid UTF-8 template bytes. Report line and column on every error.
+- [x] The AST refers into the template buffer instead of copying text. Both belong to one render and are freed with it.
+- [x] Output tags: `{{x}}`, `{{{x}}}`, `{{&x}}`. Comments: `{{! }}`, `{{!-- --}}`. Escapes: `\{{`.
+- [x] Paths: dotted, `[segment]`, `this`, `../`, `@root`, `@index`, `@key`, `@first`, `@last`.
+- [x] Literals (string, number, boolean, null, undefined), hash arguments, subexpressions.
+- [x] Blocks: `if`, `unless`, `each`, `with`, plain `{{#x}}` sections, inverted `{{^x}}`, `else`, chained `else if` (and other helpers), block params (`as |item i|`).
+- [x] Whitespace: `~` control and standalone-line stripping.
+- [x] Parse errors for everything excluded: all partials (including inline), decorators, `log`, raw blocks. Also for unknown helpers and wrong argument counts. Never silently ignore.
+- [x] Enforce the nesting limit (64) for blocks and subexpressions during parsing, so no template can overflow the stack.
 
 ### Interpreter
 
@@ -70,7 +70,7 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 ### Engine verification
 
 - [ ] Unit tests for every item above.
-- [ ] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason.
+- [ ] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason. Known from the parser: standalone lines and `~` in `else if` chains and around the `else` of `{{^x}}` (Handlebars looks at the wrong branch), and `{{{x}}}}` is output followed by `}`.
 - [ ] libFuzzer targets for the parser, the renderer and `formatDate`, under ASan + UBSan.
 - [ ] Hostile-template suite: nested `each` explosion, deep nesting, huge output, long-string comparisons in loops, pathological tags and whitespace. Each must hit a limit cleanly.
 - [ ] Benchmark parse and render of 10 KB, 100 KB and 1 MiB templates. Record the numbers. They decide whether caching ASTs is ever worth it.

@@ -2,6 +2,7 @@ add_executable(testtemplater
     cache/hash_test.cpp
     config/config_test.cpp
     engine/data_test.cpp
+    engine/template_test.cpp
     engine/value_test.cpp
     server/server_test.cpp
 )
