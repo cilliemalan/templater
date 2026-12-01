@@ -3,7 +3,7 @@
   "configurePresets": [
     {
       "name": "default",
-      "binaryDir": "${sourceDir}/ooo"
+      "binaryDir": "${sourceDir}/build"
     }
   ],
   "buildPresets": [

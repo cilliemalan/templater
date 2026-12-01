@@ -2,7 +2,7 @@
 # Static-link check: the release binary must
 # need no shared libraries. Usage: test/static-check.sh [path/to/templater]
 set -eu
-bin=${1:-ooo/templater}
+bin=${1:-build/templater}
 [ -x "$bin" ] || { echo "FAIL: $bin is not an executable" >&2; exit 1; }
 
 desc=$(file -b "$bin")
