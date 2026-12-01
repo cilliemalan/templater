@@ -26,10 +26,10 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 ### Data values
 
 - [x] Parse JSON with yyjson: strict RFC 8259, valid UTF-8 required. `data` may be any JSON type and defaults to `{}`.
-- [ ] Duplicate keys: the last one wins. Object keys iterate in the order sent.
-- [ ] Keep integers beyond 2^53 exact when printing.
-- [ ] Value printing: numbers as JavaScript prints them (`1`, `0.1`, `1e+21`), booleans as words, strings as they are. Arrays print their items joined with commas, as in JavaScript (nested arrays flatten, null items are empty). Null, missing and **objects print blank**, including objects inside arrays.
-- [ ] Truthiness (used everywhere): false, 0, `""`, null, missing and `[]` are falsy. Everything else is truthy.
+- [x] Duplicate keys: the last one wins. Object keys iterate in the order sent.
+- [x] Keep integers beyond 2^53 exact when printing.
+- [x] Value printing: numbers as JavaScript prints them (`1`, `0.1`, `1e+21`), booleans as words, strings as they are. Arrays print their items joined with commas, as in JavaScript (nested arrays flatten, null items are empty). Null, missing and **objects print blank**, including objects inside arrays.
+- [x] Truthiness (used everywhere): false, 0, `""`, null, missing and `[]` are falsy. Everything else is truthy.
 
 ### Parser
 
