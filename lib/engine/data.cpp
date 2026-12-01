@@ -63,7 +63,7 @@ private:
 
     Value array(yyjson_val *json) {
         const std::size_t count = yyjson_arr_size(json);
-        Value *const items = allocate<Value>(count);
+        Value *const items = allocate<Value>(std::max<std::size_t>(count, 1)); // a place of its own
         std::size_t i, max;
         yyjson_val *item;
         yyjson_arr_foreach(json, i, max, item) { pending_.push_back({item, new (items + i) Value}); }
@@ -96,7 +96,7 @@ private:
             }
         }
 
-        Member *const members = allocate<Member>(count);
+        Member *const members = allocate<Member>(std::max<std::size_t>(count, 1));
         std::size_t position = 0;
         for (Entry &entry : entries_) {
             if (!entry.kept) continue;

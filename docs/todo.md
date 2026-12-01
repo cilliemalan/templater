@@ -45,32 +45,32 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 
 ### Interpreter
 
-- [ ] Evaluate paths. A missing path is empty. Lookups never reach anything but the data. Arrays and strings have `.length`, and strings count Unicode code points.
-- [ ] A bare name without arguments reads a data field, even if it is also a helper name. With arguments it is the helper.
-- [ ] Escaping: `html` escapes `& < > " ' `` ` `` =` exactly as Handlebars does for `{{ }}`. `text` escapes nothing. `{{{ }}}` and `{{& }}` never escape.
-- [ ] Built-in `if` (with `includeZero=true`), `unless`, `each` (arrays and objects, with `else`), `with`, `lookup`.
-- [ ] Deterministic step budget: every AST node evaluated and every output chunk costs steps. No charge by string length: the data and template size limits bound each operation.
-- [ ] Output size limit, and a wall-clock deadline checked every few hundred steps as a backstop.
-- [ ] Output goes to one buffer. Nothing partial escapes on failure.
+- [x] Evaluate paths. A missing path is empty. Lookups never reach anything but the data. Arrays and strings have `.length`, and strings count Unicode code points.
+- [x] A bare name without arguments reads a data field, even if it is also a helper name. With arguments it is the helper.
+- [x] Escaping: `html` escapes `& < > " ' `` ` `` =` exactly as Handlebars does for `{{ }}`. `text` escapes nothing. `{{{ }}}` and `{{& }}` never escape.
+- [x] Built-in `if` (with `includeZero=true`), `unless`, `each` (arrays and objects, with `else`), `with`, `lookup`.
+- [x] Deterministic step budget: every AST node evaluated and every output chunk costs steps. No charge by string length: the data and template size limits bound each operation.
+- [x] Output size limit, and a wall-clock deadline checked every few hundred steps as a backstop.
+- [x] Output goes to one buffer. Nothing partial escapes on failure.
 
 ### Helpers
 
-- [ ] `equals` / `notEquals`: JavaScript `==` on primitives (`3` equals `"3"`). `notEquals` is always the exact negation. Define and test objects and arrays, which are never coerced.
-- [ ] `greaterThan` / `lessThan`: JavaScript comparison on primitives. Non-numeric mismatches are false.
-- [ ] `and` / `or`: two or more arguments, returning booleans.
-- [ ] All six above work as blocks (with `else`) and as subexpressions.
-- [ ] `length` (inline only): string code points or array items, otherwise 0.
-- [ ] `insert` (inline only): accepts `"default=Customer"` and a plain `"Customer"`. The default is used for missing, null and empty values.
-- [ ] `formatDate` (inline only):
-  - [ ] Numbers and numeric strings are epoch **milliseconds**. Other strings are ISO 8601, UTC when they have no offset.
-  - [ ] Optional offset argument: `Z`, `-0800` or `-08:00`. No named zones or DST. Default UTC.
-  - [ ] Tokens: `YYYY YY MMMM MMM MM M DD D dddd ddd hh h HH H mm m ss s A ZZ Z`, plus `[literal]`. English names. Other characters print unchanged.
-  - [ ] A missing date prints nothing. An invalid date or offset is a render error. Guard against out-of-range dates and integer overflow.
+- [x] `equals` / `notEquals`: JavaScript `==` on primitives (`3` equals `"3"`). `notEquals` is always the exact negation. Define and test objects and arrays, which are never coerced.
+- [x] `greaterThan` / `lessThan`: JavaScript comparison on primitives. Non-numeric mismatches are false.
+- [x] `and` / `or`: two or more arguments, returning booleans.
+- [x] All six above work as blocks (with `else`) and as subexpressions.
+- [x] `length` (inline only): string code points or array items, otherwise 0.
+- [x] `insert` (inline only): accepts `"default=Customer"` and a plain `"Customer"`. The default is used for missing, null and empty values.
+- [x] `formatDate` (inline only):
+  - [x] Numbers and numeric strings are epoch **milliseconds**. Other strings are ISO 8601, UTC when they have no offset.
+  - [x] Optional offset argument: `Z`, `-0800` or `-08:00`. No named zones or DST. Default UTC.
+  - [x] Tokens: `YYYY YY MMMM MMM MM M DD D dddd ddd hh h HH H mm m ss s A ZZ Z`, plus `[literal]`. English names. Other characters print unchanged.
+  - [x] A missing date prints nothing. An invalid date or offset is a render error. Guard against out-of-range dates and integer overflow.
 
 ### Engine verification
 
 - [ ] Unit tests for every item above.
-- [ ] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason. Known from the parser: standalone lines and `~` in `else if` chains and around the `else` of `{{^x}}` (Handlebars looks at the wrong branch), and `{{{x}}}}` is output followed by `}`.
+- [ ] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason. Known from the parser: standalone lines and `~` in `else if` chains and around the `else` of `{{^x}}` (Handlebars looks at the wrong branch), and `{{{x}}}}` is output followed by `}`. Known from the interpreter: 0 and `""` are falsy for `with` and sections too, strings have no indexes, objects print blank, a `null` context stays `null` inside nested blocks (Handlebars replaces it with `{}`), and `lookup` finds nothing for a key that is null, missing, an array or an object.
 - [ ] libFuzzer targets for the parser, the renderer and `formatDate`, under ASan + UBSan.
 - [ ] Hostile-template suite: nested `each` explosion, deep nesting, huge output, long-string comparisons in loops, pathological tags and whitespace. Each must hit a limit cleanly.
 - [ ] Benchmark parse and render of 10 KB, 100 KB and 1 MiB templates. Record the numbers. They decide whether caching ASTs is ever worth it.
