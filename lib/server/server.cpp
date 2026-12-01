@@ -4,7 +4,7 @@
 
 namespace templater {
 
-bool Server::run(std::uint16_t port, const std::function<void(int)> &on_listen) {
+bool Server::run(const Config &config, const std::function<void(int)> &on_listen) {
     uWS::App app;
     app.get("/", [](auto *res, auto *) {
         res->writeHeader("Content-Type", "text/plain; charset=utf-8")->end("Hello, world!\n");
@@ -13,7 +13,7 @@ bool Server::run(std::uint16_t port, const std::function<void(int)> &on_listen) 
     us_listen_socket_t *listen_socket = nullptr;
     // Exclusive: without it uSockets sets SO_REUSEPORT, and a second process
     // would share the port instead of failing to bind.
-    app.listen(port, LIBUS_LISTEN_EXCLUSIVE_PORT,
+    app.listen(config.address, config.port, LIBUS_LISTEN_EXCLUSIVE_PORT,
                [&listen_socket](us_listen_socket_t *socket) { listen_socket = socket; });
     if (listen_socket == nullptr) {
         on_listen(0);

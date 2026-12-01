@@ -14,12 +14,19 @@
 
 namespace {
 
+templater::Config loopback(int port) {
+    templater::Config config;
+    config.address = "127.0.0.1";
+    config.port = static_cast<std::uint16_t>(port);
+    return config;
+}
+
 class RunningServer {
 public:
     RunningServer() {
         std::promise<int> bound;
         auto future = bound.get_future();
-        thread_ = std::thread([this, &bound] { server_.run(0, [&bound](int port) { bound.set_value(port); }); });
+        thread_ = std::thread([this, &bound] { server_.run(loopback(0), [&bound](int port) { bound.set_value(port); }); });
         port_ = future.get();
     }
     ~RunningServer() {
@@ -71,7 +78,7 @@ TEST(Server, FailsWhenThePortIsTaken) {
     ASSERT_NE(server.port(), 0);
     templater::Server second;
     int bound = -1;
-    EXPECT_FALSE(second.run(static_cast<std::uint16_t>(server.port()), [&bound](int port) { bound = port; }));
+    EXPECT_FALSE(second.run(loopback(server.port()), [&bound](int port) { bound = port; }));
     EXPECT_EQ(bound, 0);
 }
 

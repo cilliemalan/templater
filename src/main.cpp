@@ -1,16 +1,16 @@
+#include "templater/config.h"
 #include "templater/server.h"
 
 #include <iostream>
 
 int main() {
-    constexpr int kPort = 3000;
-
+    const templater::Config config;
     templater::Server server;
-    const bool listening = server.run(kPort, [](int port) {
+    const bool listening = server.run(config, [&config](int port) {
         if (port != 0) {
-            std::cout << "Listening on port " << port << std::endl;
+            std::cout << "Listening on " << templater::endpoint(config.address, port) << std::endl;
         } else {
-            std::cerr << "Failed to listen on port " << kPort << std::endl;
+            std::cerr << "Failed to listen on " << templater::endpoint(config.address, config.port) << std::endl;
         }
     });
     return listening ? 0 : 1;

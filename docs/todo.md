@@ -12,12 +12,12 @@ Each phase leaves something tested and usable. Work from top to bottom, and tick
 
 ## 1. Project foundation
 
-- [ ] Remove the Windows, macOS, Android and libuv branches from the CMake files. Fail configure on non-Linux.
-- [ ] Add yyjson (pinned tag, `FetchContent`, static) and link static OpenSSL 3 (`libssl.a`, `libcrypto.a`) from the build system's packages.
-- [ ] Split the library by responsibility: `engine` (no I/O), `cache`, `server`, `config`. Keep `src/main.cpp` thin.
-- [ ] Turn on `-Wall -Wextra -Werror` for our code, not third-party code.
-- [ ] Add CMake presets for release, debug, and ASan + UBSan.
-- [ ] Keep `test/static-check.sh` passing.
+- [x] Remove the Windows, macOS, Android and libuv branches from the CMake files. Fail configure on non-Linux.
+- [x] Add yyjson (pinned tag, `FetchContent`, static) and link static OpenSSL 3 (`libssl.a`, `libcrypto.a`) from the build system's packages.
+- [x] Split the library by responsibility: `engine` (no I/O), `cache`, `server`, `config`. Keep `src/main.cpp` thin.
+- [x] Turn on `-Wall -Wextra -Werror` for our code, not third-party code.
+- [x] Add CMake presets for release, debug, and ASan + UBSan.
+- [x] Keep `test/static-check.sh` passing.
 
 ## 2. Template engine
 
@@ -25,7 +25,7 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 
 ### Data values
 
-- [ ] Parse JSON with yyjson: strict RFC 8259, valid UTF-8 required. `data` may be any JSON type and defaults to `{}`.
+- [x] Parse JSON with yyjson: strict RFC 8259, valid UTF-8 required. `data` may be any JSON type and defaults to `{}`.
 - [ ] Duplicate keys: the last one wins. Object keys iterate in the order sent.
 - [ ] Keep integers beyond 2^53 exact when printing.
 - [ ] Value printing: numbers as JavaScript prints them (`1`, `0.1`, `1e+21`), booleans as words, strings as they are. Arrays print their items joined with commas, as in JavaScript (nested arrays flatten, null items are empty). Null, missing and **objects print blank**, including objects inside arrays.
@@ -79,7 +79,7 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 
 Templates live on disk so process memory does not grow. The OS page cache decides what stays in RAM.
 
-- [ ] SHA3-256 of the exact template bytes through OpenSSL EVP. Check published test vectors.
+- [x] SHA3-256 of the exact template bytes through OpenSSL EVP. Check published test vectors.
 - [ ] Use a dedicated subdirectory of the configured directory, with files named by 64 lowercase hex characters. Open with `O_NOFOLLOW`.
 - [ ] Take an exclusive lock on startup, and refuse to start if another process holds it.
 - [ ] After locking, wipe the cache. Delete only regular files in that subdirectory matching our naming patterns (including temporary files).
