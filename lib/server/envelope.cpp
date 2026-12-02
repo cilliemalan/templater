@@ -199,6 +199,7 @@ private:
         if (decoded == "template") return &envelope_.template_;
         if (decoded == "format") return &envelope_.format;
         if (decoded == "dialect") return &envelope_.dialect;
+        if (decoded == "validate") return &envelope_.validate;
         if (decoded == "data") return &envelope_.data;
         return nullptr;
     }

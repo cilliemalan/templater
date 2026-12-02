@@ -1,6 +1,7 @@
 #include "templater/render_service.h"
 
 #include "templater/cache.h"
+#include "templater/envelope.h"
 #include "templater/hash.h"
 #include "templater/template.h"
 
@@ -174,6 +175,79 @@ TEST_F(RenderServiceTest, NeverCachesATemplateThatDoesNotParse) {
     EXPECT_EQ(render(R"({"template": "{{nope 1}}"})").error, "template_invalid");
 }
 
+TEST_F(RenderServiceTest, ValidatesAndCachesWithoutRendering) {
+    const std::string source = "Hi {{name}}{{o}}";
+    // The data is ignored, and not counted against its limit.
+    config_.max_data = 10;
+    open();
+    const Reply reply = render(R"({"template": "Hi {{name}}{{o}}", "validate": true, "data": {"name": "Ann Smith"}})");
+    EXPECT_EQ(reply.status, 204) << reply.body;
+    EXPECT_EQ(reply.error, "");
+    EXPECT_EQ(reply.body, "");
+    EXPECT_EQ(reply.content_type, "");
+    EXPECT_EQ(reply.hash, template_hash(source));
+    EXPECT_EQ(reply.template_bytes, source.size());
+    EXPECT_EQ(reply.output_bytes, 0u);
+    EXPECT_TRUE(cache_->contains(reply.hash));
+
+    // Asking for JSON changes nothing: there is nothing rendered to report on.
+    const Reply json = service_->render(R"({"template": "Hi {{name}}{{o}}", "validate": true})", true);
+    EXPECT_EQ(json.status, 204) << json.body;
+    EXPECT_EQ(json.body, "");
+
+    // A cached template validates by its hash, and one that is not is a miss.
+    EXPECT_EQ(render(R"({"hash": ")" + reply.hash + R"(", "validate": true})").status, 204);
+    const Reply miss = render(R"({"hash": ")" + template_hash("x") + R"(", "validate": true})");
+    expect_error(miss, 404, "template_not_cached");
+
+    // `false` renders as usual, and so does the data.
+    const Reply rendered = render(R"({"hash": ")" + reply.hash + R"(", "validate": false, "data": {"name":1}})");
+    EXPECT_EQ(rendered.status, 200) << rendered.body;
+    EXPECT_EQ(rendered.body, "Hi 1");
+    expect_error(render(R"({"hash": ")" + reply.hash + R"(", "data": {"name": "Ann Smith"}})"), 413, "data_too_large");
+
+    // Nothing renders: a template that would exceed the render limits validates.
+    config_.max_output = 1;
+    config_.max_steps = 1;
+    open();
+    EXPECT_EQ(render(R"({"template": "{{#each this}}{{this}}{{/each}}", "validate": true})").status, 204);
+    EXPECT_EQ(render(R"({"template": "{{formatDate d \"YYYY\"}}", "validate": true})").status, 204);
+}
+
+TEST_F(RenderServiceTest, ValidationReportsTheFirstErrorWithItsReason) {
+    config_.max_nesting = 1;
+    open();
+    const struct {
+        std::string source, reason;
+    } cases[] = {
+        {"a\n {{#if x}}", "syntax"},
+        {"{{nope 1}}", "unknown_helper"},
+        {"{{@nope}}", "unknown_variable"},
+        {"{{> partial}}", "unsupported"},
+        {"{{*decorator}}", "unsupported"},
+        {"{{{{raw}}}}{{{{/raw}}}}", "unsupported"},
+        {"{{#if a}}{{#if b}}{{/if}}{{/if}}", "too_deep"},
+        // Only the first.
+        {"{{nope 1}}{{@nope}}", "unknown_helper"},
+    };
+    for (const auto &c : cases) {
+        for (const bool validate : {false, true}) {
+            const std::string body = R"({"template": )" + templater::encode_json_string(c.source) +
+                                     (validate ? R"(, "validate": true})" : "}");
+            const Reply reply = render(body);
+            expect_error(reply, 422, "template_invalid");
+            EXPECT_NE(reply.body.find(",\"reason\":\"" + c.reason + "\",\"line\":"), std::string::npos)
+                << c.source << " " << reply.body;
+            EXPECT_EQ(reply.hash, template_hash(c.source));
+        }
+    }
+    EXPECT_EQ(cache_->stats().entries, 0u);
+    // Other errors have no reason.
+    const Reply failed = render(R"({"template": "{{formatDate d \"YYYY\"}}", "data": {"d": "not a date"}})");
+    expect_error(failed, 422, "render_failed");
+    EXPECT_EQ(failed.body.find("reason"), std::string::npos) << failed.body;
+}
+
 TEST_F(RenderServiceTest, RefusesMalformedRequests) {
     for (const std::string body : {
              "", "nope", "[]", "{", R"({"template": "x"} x)", "{}", R"({"data": {}})",
@@ -182,6 +256,8 @@ TEST_F(RenderServiceTest, RefusesMalformedRequests) {
              R"({"template": "x", "format": null})", R"({"hash": 1})", R"({"template": "x", "data": "\x"})",
              R"({"template": "x", "dialect": "SendGrid"})", R"({"template": "x", "dialect": "handlebars.js"})",
              R"({"template": "x", "dialect": null})", R"({"template": "x", "dialect": 1})",
+             R"({"template": "x", "validate": "true"})", R"({"template": "x", "validate": 1})",
+             R"({"template": "x", "validate": null})", R"({"template": "x", "validate": {}})",
          }) {
         expect_error(render(body), 400, "invalid_request");
     }

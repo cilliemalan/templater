@@ -190,7 +190,7 @@ public:
         return ::send(fd_, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size());
     }
 
-    // Reads one response, with a Content-Length body. Nothing when the
+    // Reads one response, with a Content-Length body, or a 204 without one. Nothing when the
     // connection closes or times out first.
     std::optional<Response> receive() {
         std::size_t header_end;
@@ -215,7 +215,8 @@ public:
             while (value < line.size() && line[value] == ' ') ++value;
             response.headers[name] = line.substr(value);
         }
-        const std::size_t length = std::stoul(response.header("content-length"));
+        // A 204 has no body, and so no Content-Length.
+        const std::size_t length = response.status == 204 ? 0 : std::stoul(response.header("content-length"));
         while (buffer_.size() < header_end + 4 + length) {
             if (!fill()) return std::nullopt;
         }

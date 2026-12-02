@@ -24,7 +24,17 @@ struct TemplateError {
         deadline, // parsing ran past its deadline: `position` is where it stopped
     };
 
+    // Why an invalid template is invalid.
+    enum class Reason : std::uint8_t {
+        syntax,           // it does not follow the grammar, or misuses a helper
+        unknown_helper,   // it calls a helper that does not exist
+        unknown_variable, // it names an @ variable that is not permitted
+        unsupported,      // it uses what Handlebars has and we do not: partials, decorators, raw blocks, log
+        too_deep,         // blocks and subexpressions are nested more deeply than allowed
+    };
+
     Kind kind = Kind::invalid;
+    Reason reason = Reason::syntax; // when `kind` is invalid
     Position position;
     std::string message;
 };

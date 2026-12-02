@@ -382,6 +382,40 @@ TEST(Template, RejectsWhatIsNotSupported) {
     });
 }
 
+// Why a template is invalid, by name.
+std::string reason_of(std::string source, std::size_t max_nesting = Template::default_max_nesting) {
+    Template result;
+    TemplateError error;
+    if (result.parse(std::move(source), error, max_nesting)) return "valid";
+    switch (error.reason) {
+    case TemplateError::Reason::syntax: return "syntax";
+    case TemplateError::Reason::unknown_helper: return "unknown_helper";
+    case TemplateError::Reason::unknown_variable: return "unknown_variable";
+    case TemplateError::Reason::unsupported: return "unsupported";
+    case TemplateError::Reason::too_deep: return "too_deep";
+    }
+    return "?";
+}
+
+TEST(Template, GivesTheReasonATemplateIsInvalid) {
+    for (const std::string source : {"{{#if a}}", "{{/if}}", "{{a.b c}}", "{{#if}}{{/if}}", "{{or (if a) b}}",
+                                     "{{@}}", "{{else}}", "{{!-- x", "{{a", "a\xFF"}) {
+        EXPECT_EQ(reason_of(source), "syntax") << source;
+    }
+    for (const std::string source : {"{{nope a}}", "{{#nope a}}{{/nope}}", "{{or a (nope b)}}", "{{nope a=1}}"}) {
+        EXPECT_EQ(reason_of(source), "unknown_helper") << source;
+    }
+    for (const std::string source : {"{{@nope}}", "{{@nope.a}}", "{{#each @foo}}{{/each}}", "{{or @x a}}"}) {
+        EXPECT_EQ(reason_of(source), "unknown_variable") << source;
+    }
+    for (const std::string source : {"{{> a}}", "{{#> a}}{{/a}}", "{{#*inline 'a'}}{{/inline}}", "{{* a}}",
+                                     "{{{{a}}}}{{{{/a}}}}", "{{log a}}"}) {
+        EXPECT_EQ(reason_of(source), "unsupported") << source;
+    }
+    EXPECT_EQ(reason_of("{{#a}}{{#a}}{{/a}}{{/a}}", 1), "too_deep");
+    EXPECT_EQ(reason_of("{{or a (or b (or c d))}}", 1), "too_deep");
+}
+
 TEST(Template, LimitsNesting) {
     const std::string deep = " blocks and subexpressions are nested more than ";
     EXPECT_EQ(parsed("{{#a}}{{#a}}{{/a}}{{/a}}", 2), "[this/a:[this/a:]]");

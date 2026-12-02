@@ -65,6 +65,22 @@ bool refused(std::string_view parameters) {
     return false;
 }
 
+std::string_view invalid_reason(TemplateError::Reason reason) {
+    switch (reason) {
+    case TemplateError::Reason::syntax:
+        return "syntax";
+    case TemplateError::Reason::unknown_helper:
+        return "unknown_helper";
+    case TemplateError::Reason::unknown_variable:
+        return "unknown_variable";
+    case TemplateError::Reason::unsupported:
+        return "unsupported";
+    case TemplateError::Reason::too_deep:
+        return "too_deep";
+    }
+    return "syntax";
+}
+
 std::string_view render_error_code(RenderError::Kind kind) {
     switch (kind) {
     case RenderError::Kind::steps:
@@ -97,6 +113,8 @@ std::string_view status_line(int status) {
     switch (status) {
     case 200:
         return "200 OK";
+    case 204:
+        return "204 No Content";
     case 400:
         return "400 Bad Request";
     case 401:
@@ -120,12 +138,14 @@ std::string_view status_line(int status) {
     }
 }
 
-Reply error_reply(int status, std::string_view code, std::string_view message, std::optional<ErrorPosition> position) {
+Reply error_reply(int status, std::string_view code, std::string_view message, std::optional<ErrorPosition> position,
+                  std::string_view reason) {
     Reply reply;
     reply.status = status;
     reply.content_type = json_type;
     reply.error = code;
     reply.body = "{\"error\":" + encode_json_string(code) + ",\"message\":" + encode_json_string(message);
+    if (!reason.empty()) reply.body += ",\"reason\":" + encode_json_string(reason);
     if (position) {
         reply.body += ",\"line\":" + std::to_string(position->line) + ",\"column\":" + std::to_string(position->column);
     }
@@ -191,6 +211,17 @@ Reply RenderService::render(std::string_view body, bool json) {
             return error_reply(400, "invalid_request", "\"dialect\" must be \"handlebars\" or \"sendgrid\"");
         }
     }
+
+    bool validate = false;
+    if (envelope.validate) {
+        if (*envelope.validate == "true") {
+            validate = true;
+        } else if (*envelope.validate != "false") {
+            return error_reply(400, "invalid_request", "\"validate\" must be true or false");
+        }
+    }
+    // Validation ignores the data altogether.
+    if (validate) envelope.data.reset();
 
     if (envelope.data && envelope.data->size() > config_.max_data) {
         return error_reply(413, "data_too_large",
@@ -262,7 +293,8 @@ Reply RenderService::render(std::string_view body, bool json) {
                                         ErrorPosition{template_error.position.line, template_error.position.column}));
             }
             return fail(error_reply(422, "template_invalid", template_error.message,
-                                    ErrorPosition{template_error.position.line, template_error.position.column}));
+                                    ErrorPosition{template_error.position.line, template_error.position.column},
+                                    invalid_reason(template_error.reason)));
         }
         // Only a template that parses is cached, whether or not it renders. It
         // is inserted before the render, never during it: an insert may evict
@@ -270,6 +302,14 @@ Reply RenderService::render(std::string_view body, bool json) {
         // as it is.
         cached = cache_.insert(hash, std::move(parsed));
         if (!cached) cached = &parsed;
+    }
+
+    if (validate) {
+        Reply reply;
+        reply.status = 204;
+        reply.hash = hash;
+        reply.template_bytes = template_bytes;
+        return reply;
     }
 
     RenderLimits limits;

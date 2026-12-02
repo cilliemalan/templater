@@ -71,6 +71,37 @@ TEST(Server, AnswersJsonWhenTheClientAcceptsIt) {
     EXPECT_EQ(plain.body, "Hi &lt;Ann&gt;");
 }
 
+TEST(Server, ValidatesWithA204AndNoBody) {
+    RunningServer server;
+    Client client(server.port());
+    ASSERT_TRUE(client.connected());
+    const std::string source = "Hello {{name}}!";
+
+    ASSERT_TRUE(client.send(post("/render", R"({"template": "Hello {{name}}!", "validate": true})",
+                                 "Accept: application/json\r\n")));
+    auto validated = client.receive();
+    ASSERT_TRUE(validated);
+    EXPECT_EQ(validated->status, 204) << validated->body;
+    EXPECT_EQ(validated->header("template-hash"), template_hash(source));
+    EXPECT_EQ(validated->header("content-length"), "");
+    EXPECT_EQ(validated->header("content-type"), "");
+    EXPECT_EQ(validated->header("transfer-encoding"), "");
+
+    // The connection stays open, and the template is cached.
+    ASSERT_TRUE(client.send(post("/render", R"({"hash": ")" + template_hash(source) + R"(", "data": {"name": "Bo"}})")));
+    auto rendered = client.receive();
+    ASSERT_TRUE(rendered);
+    EXPECT_EQ(rendered->status, 200) << rendered->body;
+    EXPECT_EQ(rendered->body, "Hello Bo!");
+
+    ASSERT_TRUE(client.send(post("/render", R"({"template": "{{> a}}", "validate": true})")));
+    auto invalid = client.receive();
+    ASSERT_TRUE(invalid);
+    EXPECT_EQ(invalid->status, 422);
+    EXPECT_EQ(error_code(*invalid), "template_invalid");
+    EXPECT_NE(invalid->body.find("\"reason\":\"unsupported\""), std::string::npos) << invalid->body;
+}
+
 TEST(Server, AnswersEveryError) {
     templater::Config config;
     config.max_body = 1000;

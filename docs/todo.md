@@ -49,11 +49,11 @@ Breaking changes are fine, but a request without the new members renders exactly
 
 ## 3. Validation without rendering
 
-- [ ] Request member `"validate": true`: parse the template (and cache it), but do not render. Success is `204` with
+- [x] Request member `"validate": true`: parse the template (and cache it), but do not render. Success is `204` with
   `Template-Hash`. Errors are as for a render. `data` is ignored.
-- [ ] `template_invalid` gains `reason`: `syntax`, `unknown_helper`, `unknown_variable`, `unsupported` (partials,
+- [x] `template_invalid` gains `reason`: `syntax`, `unknown_helper`, `unknown_variable`, `unsupported` (partials,
   decorators, raw blocks) or `too_deep`.
-- [ ] Tests for each reason, and that validation renders nothing.
+- [x] Tests for each reason, and that validation renders nothing.
 
 ## 4. Client-supplied `@` variables
 

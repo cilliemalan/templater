@@ -77,9 +77,14 @@ struct Failure {
     std::size_t offset;
     std::string message;
     TemplateError::Kind kind = TemplateError::Kind::invalid;
+    TemplateError::Reason reason = TemplateError::Reason::syntax;
 };
 
-[[noreturn]] void fail(std::size_t offset, std::string message) { throw Failure{offset, std::move(message)}; }
+using Reason = TemplateError::Reason;
+
+[[noreturn]] void fail(std::size_t offset, std::string message, Reason reason = Reason::syntax) {
+    throw Failure{offset, std::move(message), TemplateError::Kind::invalid, reason};
+}
 
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
@@ -301,17 +306,17 @@ private:
     void tag() {
         const std::size_t begin = at_;
         tag_ = begin;
-        if (starts("{{{{")) fail(begin, "raw blocks are not supported");
+        if (starts("{{{{")) fail(begin, "raw blocks are not supported", Reason::unsupported);
         at_ += 2;
         const bool strip = skip('~');
         switch (peek()) {
         case '!': comment(begin, strip); return;
-        case '>': fail(begin, "partials are not supported");
-        case '*': fail(begin, "decorators are not supported");
+        case '>': fail(begin, "partials are not supported", Reason::unsupported);
+        case '*': fail(begin, "decorators are not supported", Reason::unsupported);
         case '#':
             ++at_;
-            if (peek() == '>') fail(begin, "partials are not supported");
-            if (peek() == '*') fail(begin, "decorators and inline partials are not supported");
+            if (peek() == '>') fail(begin, "partials are not supported", Reason::unsupported);
+            if (peek() == '*') fail(begin, "decorators and inline partials are not supported", Reason::unsupported);
             open_block(begin, strip, false);
             return;
         case '/':
@@ -567,8 +572,8 @@ private:
         const std::string_view name = static_cast<const Path &>(callee).segments->name;
         const HelperInfo *const info = find_helper(name);
         if (info == nullptr) {
-            fail(callee.offset, name == "log" ? std::string("the helper \"log\" is not supported")
-                                              : "unknown helper " + quoted(name));
+            if (name == "log") fail(callee.offset, "the helper \"log\" is not supported", Reason::unsupported);
+            fail(callee.offset, "unknown helper " + quoted(name), Reason::unknown_helper);
         }
         if (block && !info->block) fail(callee.offset, quoted(name) + " cannot be used as a block");
         if (!block && !info->value) {
@@ -732,7 +737,8 @@ private:
         } else if (name == "last") {
             node.root = Path::Root::last;
         } else {
-            fail(node.offset, "unknown variable " + quoted("@" + std::string(name.substr(0, 60))));
+            fail(node.offset, "unknown variable " + quoted("@" + std::string(name.substr(0, 60))),
+                 Reason::unknown_variable);
         }
         node.segments = node.segments->next;
     }
@@ -779,7 +785,8 @@ private:
         const std::size_t open = frames_.size() - (in_chain_ ? 1 : 0);
         if (open + levels > max_nesting_) {
             fail(offset, "blocks and subexpressions are nested more than " + std::to_string(max_nesting_) +
-                             " deep");
+                             " deep",
+                 Reason::too_deep);
         }
     }
 
@@ -1028,6 +1035,7 @@ bool Template::parse(std::string source, TemplateError &error, std::size_t max_n
         storage->slot_count = parser.slot_count();
     } catch (const Failure &failure) {
         error.kind = failure.kind;
+        error.reason = failure.reason;
         error.position = position_in(text, failure.offset);
         error.message = failure.message;
         return false;

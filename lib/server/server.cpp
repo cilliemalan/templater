@@ -167,11 +167,18 @@ public:
         entry.output_bytes = reply.output_bytes;
 
         res->writeStatus(status_line(reply.status));
-        res->writeHeader("Content-Type", reply.content_type);
+        if (!reply.content_type.empty()) res->writeHeader("Content-Type", reply.content_type);
         if (!reply.hash.empty()) res->writeHeader("Template-Hash", reply.hash);
         if (!allow.empty()) res->writeHeader("Allow", allow);
         if (reply.retry_after != 0) res->writeHeader("Retry-After", static_cast<std::uint64_t>(reply.retry_after));
         if (!reply.www_authenticate.empty()) res->writeHeader("WWW-Authenticate", reply.www_authenticate);
+
+        if (reply.status == 204) {
+            // No body, and so no Content-Length either (RFC 9110, 8.6).
+            res->endWithoutBody(std::nullopt, close || draining);
+            record_reply(entry, start, record);
+            return;
+        }
 
         auto pending = std::make_shared<PendingReply>(buffered_responses);
         pending->body = std::move(reply.body);
@@ -187,8 +194,12 @@ public:
             });
         }
 
+        record_reply(entry, start, record);
+    }
+
+    // The reply is under way, and `res` may be gone: nothing may throw from here.
+    void record_reply(RequestLog &entry, Clock::time_point start, Record record) noexcept {
         entry.duration = Clock::now() - start;
-        // The reply is under way, and `res` may be gone: nothing may throw from here.
         try {
             if (record == Record::render) metrics.render(entry.error, entry.duration);
             if (record != Record::none) log.request(entry);

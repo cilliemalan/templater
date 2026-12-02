@@ -16,6 +16,7 @@ struct Envelope {
     std::optional<std::string_view> template_;
     std::optional<std::string_view> format;
     std::optional<std::string_view> dialect;
+    std::optional<std::string_view> validate;
     std::optional<std::string_view> data;
 };
 
@@ -34,8 +35,8 @@ struct EnvelopeError {
 // Checks a whole request body in one pass, without building anything from it:
 // it must be one JSON object, in strict RFC 8259 JSON and valid UTF-8, with
 // arrays and objects (the body itself included) nested at most `max_nesting`
-// deep. Finds the members `hash`, `template`, `format`, `dialect` and `data` of the body,
-// and ignores the others. Not recursive.
+// deep. Finds the members `hash`, `template`, `format`, `dialect`, `validate`
+// and `data` of the body, and ignores the others. Not recursive.
 bool scan_envelope(std::string_view body, std::size_t max_nesting, Envelope &envelope, EnvelopeError &error);
 
 // The text of a JSON string that scan_envelope() accepted, quotes included.
