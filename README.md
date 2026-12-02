@@ -166,7 +166,8 @@ Memory for requests in flight is capped:
 
 ## Templates
 
-Templates are Handlebars, with the helpers of SendGrid's dynamic templates.
+Templates are Handlebars, with extra [helpers](#helpers) for comparisons, logic,
+defaults and dates.
 A template must be valid UTF-8. Anything the server does not support is a
 `template_invalid` error with a line and column, never silently ignored.
 
@@ -304,29 +305,9 @@ Measured against handlebars.js 4.7.8, whose specification the tests import
   to: Handlebars looks at the wrong branch.
 - `{{{x}}}}` is the output of `x` followed by `}`; Handlebars reads `}}}}` as
   the end of a raw block.
-- No partials, decorators, raw blocks, `log` or custom helpers; `with`,
-  `lookup` and the SendGrid helpers are the only ones beside `if`, `unless`
-  and `each`.
-
-### Differences from SendGrid
-
-SendGrid's dynamic templates are Handlebars with the same helpers, but their
-edge cases are not specified. Templater defines them, and they may not match:
-
-- Truthiness is the same everywhere, as above: `[]` is falsy, `{}` truthy.
-- `equals` and `notEquals` follow JavaScript `==` on primitives, and never
-  coerce arrays or objects.
-- `greaterThan` and `lessThan` follow JavaScript, so two strings compare as
-  text (`"10"` is less than `"9"`).
-- `formatDate` reads numbers as **milliseconds**, takes only fixed offsets
-  (no time zone names or daylight saving), and fails the render on an invalid
-  date rather than printing something.
-- `length`, `insert` and `formatDate` work inline and as subexpressions, not
-  as blocks.
-- SendGrid's own substitutions, such as `{{{unsubscribe}}}`, are ordinary
-  data fields here: blank unless the data has them.
-- Templates can be any text: the server knows nothing of subjects, emails or
-  test data.
+- No partials, decorators, raw blocks, `log` or custom helpers; the only
+  helpers are `if`, `unless`, `each`, `with` and those under
+  [Helpers](#helpers).
 
 ## Health and metrics
 
