@@ -1,0 +1,1 @@
+{{__defineGetter__ "undefined" valueOf }}{{#with __lookupGetter__ }}{{__defineGetter__ "propertyIsEnumerable" (this.bind (this.bind 1)) }}{{constructor.name}}{{/with}}

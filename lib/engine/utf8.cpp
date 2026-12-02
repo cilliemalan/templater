@@ -55,7 +55,10 @@ std::size_t space_at(std::string_view text, std::size_t at) {
     const unsigned b = byte_at(text, at + 1);
     if (a == 0xC2) return b == 0xA0 ? 2 : 0; // U+00A0
     if (a < 0xE1 || a > 0xEF) return 0;
-    const unsigned code = (a & 0x0F) << 12 | (b & 0x3F) << 6 | (byte_at(text, at + 2) & 0x3F);
+    // Also safe for a character cut short, which is not valid UTF-8.
+    const unsigned c = byte_at(text, at + 2);
+    if ((b & 0xC0) != 0x80 || (c & 0xC0) != 0x80) return 0;
+    const unsigned code = (a & 0x0F) << 12 | (b & 0x3F) << 6 | (c & 0x3F);
     const bool space = code == 0x1680 || (code >= 0x2000 && code <= 0x200A) || code == 0x2028 ||
                        code == 0x2029 || code == 0x202F || code == 0x205F || code == 0x3000 || code == 0xFEFF;
     return space ? 3 : 0;

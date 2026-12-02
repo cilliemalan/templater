@@ -22,6 +22,14 @@ if(TEMPLATER_SANITIZE)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
+option(TEMPLATER_FUZZ "Build the libFuzzer targets, with clang" OFF)
+if(TEMPLATER_FUZZ)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT TEMPLATER_SANITIZE)
+        message(FATAL_ERROR "The fuzzers need clang and TEMPLATER_SANITIZE=ON.")
+    endif()
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 include(CTest)
 include(cmake/ThirdParty.cmake)
 

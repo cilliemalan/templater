@@ -12,7 +12,8 @@ std::size_t find_invalid(std::string_view text);
 std::size_t count(std::string_view text);
 
 // The number of bytes in the whitespace character (as JavaScript's \s) that
-// begins at `at`, which may be the end. 0 if there is none.
+// begins at `at`, which may be the end. 0 if there is none. Never more than
+// there are, even in text that is not valid UTF-8.
 std::size_t space_at(std::string_view text, std::size_t at);
 
 // The same for the character that ends just before `end`.

@@ -112,7 +112,8 @@ private:
             text = value.as_string();
         } else {
             scratch_.clear();
-            value.print(scratch_);
+            // Arrays nested deep can print little, but every one takes work.
+            reads(value.print(scratch_) * value_cost);
             text = scratch_;
         }
         reads(text.size());
@@ -397,6 +398,8 @@ private:
     }
 
     static constexpr std::size_t check_interval = 256;
+    // Visiting a value takes about as long as reading this many bytes.
+    static constexpr std::size_t value_cost = 64;
 
     const RenderLimits &limits_;
     const bool html_;

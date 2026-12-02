@@ -1,0 +1,1 @@
+{{#each list}}{{#unless ./prop}}parent={{../value}} {{/unless}}{{/each}}

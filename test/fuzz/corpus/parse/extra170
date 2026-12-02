@@ -1,0 +1,1 @@
+{{#each l as |v i|}}{{#if (and (greaterThan v 1) (notEquals i 0))}}{{insert v.name "default=x"}}{{length v}}{{/if}}{{else}}{{formatDate d "YYYY-MM-DD" "-08:00"}}{{/each}}

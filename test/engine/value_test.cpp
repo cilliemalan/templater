@@ -118,6 +118,20 @@ TEST(Value, PrintsArraysJoined) {
     expect_prints(R"([1,{"a":2},3])", "1,,3");
 }
 
+TEST(Value, CountsWhatItPrints) {
+    const struct {
+        std::string_view json;
+        std::size_t count;
+    } cases[] = {{"1", 1}, {"{\"a\":[1,2]}", 1}, {"[]", 1}, {"[1,2]", 3}, {"[[[]],[1]]", 5}};
+    for (const auto &c : cases) {
+        Data data;
+        DataError error;
+        ASSERT_TRUE(data.parse(c.json, error)) << c.json;
+        std::string out;
+        EXPECT_EQ(data.root().print(out), c.count) << c.json;
+    }
+}
+
 TEST(Value, Truthiness) {
     const struct {
         std::string_view json;

@@ -197,6 +197,11 @@ TEST(Render, Equals) {
         {"0", "\"1e-9999999999999999999999\"", true}, {"0", "\"0e99999\"", true}, {"1", "\"1_0\"", false},
         {"9007199254740993", "9007199254740992", true},
         {"9007199254740996", "\"0x20000000000003\"", true},
+        {"0", "\"0xg\"", false}, {"0", "\"0x1g\"", false},
+        // Beyond 64 bits, rounded to even: 2^68 + 1 and 2^68 + 2^16 + 2^15 + 1.
+        {"295147905179352825856", "\"0x100000000000000001\"", true},
+        {"295147905179352956928", "\"0x100000000000018001\"", true},
+        {"295147905179352891392", "\"0x100000000000018001\"", false},
         // Never coerced.
         {"[]", "[]", false}, {"[]", "\"\"", false}, {"[1]", "1", false}, {"{}", "{}", false}, {"{}", "[]", false},
         {"[]", "false", false}, {"[]", "null", false}, {"{}", "\"[object Object]\"", false},
@@ -375,6 +380,24 @@ TEST(FormatDate, MissingAndInvalid) {
 
     EXPECT_EQ(rendered("a\n {{formatDate 0 x}}"), "ERROR 2:4 the date format is not a string");
     EXPECT_EQ(rendered("{{#if (formatDate 'x' 'Y')}}{{/if}}"), "ERROR 1:8 the date is not valid");
+}
+
+// Data is always valid UTF-8, but a character cut short at the end of a string
+// must not be read as a space beyond it.
+TEST(FormatDate, SurvivesTruncatedCharacters) {
+    Template source;
+    TemplateError template_error;
+    ASSERT_TRUE(source.parse("{{formatDate d 'YYYY'}}", template_error));
+    for (const std::string_view date : {"\xE3", "\xE3\x80", "1\xE3", "\xE3\x80\x80" "1"}) {
+        const templater::Member members[] = {{"d", templater::Value::string(date)}};
+        const std::size_t sorted[] = {0};
+        std::string output;
+        RenderError error;
+        const bool rendered = templater::render(source, templater::Value::object(members, sorted, 1),
+                                                OutputFormat::text, {}, output, error);
+        // U+3000 is a space, which is trimmed.
+        EXPECT_EQ(rendered ? output : error.message, date.size() == 4 ? "1970" : "the date is not valid");
+    }
 }
 
 TEST(FormatDate, KeepsTextWhileItIsUsed) {

@@ -38,3 +38,19 @@ curl http://localhost:3000/
 - `test/static-check.sh [binary]` checks that a binary is statically linked. It
   is skipped for a dynamic build.
 - `configure-refuses-non-linux` checks that other platforms are refused.
+
+The `fuzz` preset builds libFuzzer targets for the parser, the renderer and
+`formatDate` with clang, ASan and UBSan. `ctest --preset fuzz` runs each for
+`TEMPLATER_FUZZ_SECONDS` (10 by default), from the seeds in `test/fuzz/corpus`.
+Run one for longer by hand:
+
+```sh
+cmake --preset fuzz && cmake --build --preset fuzz
+build-fuzz/render_fuzzer -dict=test/fuzz/templates.dict build-fuzz/test/fuzz/corpus/render test/fuzz/corpus/render
+```
+
+`test/handlebars/spec.json` holds the cases of the handlebars.js specification
+that apply to us. `test/handlebars/import.js` explains how to regenerate it, and
+`test/engine/handlebars_test.cpp` lists where we differ, and why.
+
+`build/engine_bench` times the engine. See [docs/benchmarks.md](docs/benchmarks.md).

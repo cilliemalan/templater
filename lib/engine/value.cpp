@@ -83,7 +83,7 @@ bool Value::truthy() const {
     return false;
 }
 
-void Value::print(std::string &out) const {
+std::size_t Value::print(std::string &out) const {
     const auto print_scalar = [&out](const Value &value) {
         switch (value.kind_) {
         case Kind::boolean: out += value.boolean_ ? "true" : "false"; break;
@@ -103,7 +103,7 @@ void Value::print(std::string &out) const {
     };
     if (kind_ != Kind::array) {
         print_scalar(*this);
-        return;
+        return 1;
     }
 
     // Not recursive, so that no data can overflow the stack.
@@ -111,6 +111,7 @@ void Value::print(std::string &out) const {
         const Value *begin, *next, *end;
     };
     std::vector<Open> open{{items(), items(), items() + size_}};
+    std::size_t count = 1;
     while (!open.empty()) {
         Open &top = open.back();
         if (top.next == top.end) {
@@ -119,12 +120,14 @@ void Value::print(std::string &out) const {
         }
         if (top.next != top.begin) out += ',';
         const Value &item = *top.next++;
+        ++count;
         if (item.kind_ == Kind::array) {
             open.push_back({item.items(), item.items(), item.items() + item.size_});
         } else {
             print_scalar(item);
         }
     }
+    return count;
 }
 
 } // namespace templater

@@ -1,0 +1,1 @@
+{{#hellos}}{{foo text/this/foo}}{{/hellos}}

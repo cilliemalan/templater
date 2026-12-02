@@ -70,7 +70,9 @@ public:
 
     // Appends the value as a template prints it, unescaped. Like JavaScript,
     // except that objects print nothing and large integers stay exact.
-    void print(std::string &out) const;
+    // Returns the number of values printed, nested ones included: the work,
+    // which can be far more than what is appended.
+    std::size_t print(std::string &out) const;
 
 private:
     Value(Kind kind, const void *pointer, std::size_t size) : pointer_(pointer), size_(size), kind_(kind) {}

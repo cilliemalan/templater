@@ -69,11 +69,11 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 
 ### Engine verification
 
-- [ ] Unit tests for every item above.
-- [ ] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason. Known from the parser: standalone lines and `~` in `else if` chains and around the `else` of `{{^x}}` (Handlebars looks at the wrong branch), and `{{{x}}}}` is output followed by `}`. Known from the interpreter: 0 and `""` are falsy for `with` and sections too, strings have no indexes, objects print blank, a `null` context stays `null` inside nested blocks (Handlebars replaces it with `{}`), and `lookup` finds nothing for a key that is null, missing, an array or an object.
-- [ ] libFuzzer targets for the parser, the renderer and `formatDate`, under ASan + UBSan.
-- [ ] Hostile-template suite: nested `each` explosion, deep nesting, huge output, long-string comparisons in loops, pathological tags and whitespace. Each must hit a limit cleanly.
-- [ ] Benchmark parse and render of 10 KB, 100 KB and 1 MiB templates. Record the numbers. They decide whether caching ASTs is ever worth it.
+- [x] Unit tests for every item above.
+- [x] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason. Known from the parser: standalone lines and `~` in `else if` chains and around the `else` of `{{^x}}` (Handlebars looks at the wrong branch), and `{{{x}}}}` is output followed by `}`. Known from the interpreter: 0 and `""` are falsy for `with` and sections too, strings have no indexes, objects print blank, a `null` context stays `null` inside nested blocks (Handlebars replaces it with `{}`), and `lookup` finds nothing for a key that is null, missing, an array or an object.
+- [x] libFuzzer targets for the parser, the renderer and `formatDate`, under ASan + UBSan.
+- [x] Hostile-template suite: nested `each` explosion, deep nesting, huge output, long-string comparisons in loops, pathological tags and whitespace. Each must hit a limit cleanly.
+- [x] Benchmark parse and render of 10 KB, 100 KB and 1 MiB templates. Record the numbers. They decide whether caching ASTs is ever worth it.
 
 ## 3. Template cache
 

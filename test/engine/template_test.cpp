@@ -216,6 +216,9 @@ TEST(Template, RejectsBadCalls) {
         {"{{or a (nope)}}", "1:9 unknown helper \"nope\""},
         {"{{#nope a}}{{/nope}}", "1:4 unknown helper \"nope\""},
         {"{{LENGTH a}}", "1:3 unknown helper \"LENGTH\""},
+        // Long names are shortened, between characters.
+        {"{{" + std::string(70, 'a') + " b}}", "1:3 unknown helper \"" + std::string(60, 'a') + "...\""},
+        {"{{" + std::string(59, 'a') + "\xC3\xA9" + "b c}}", "1:3 unknown helper \"" + std::string(59, 'a') + "...\""},
         {"{{blockHelperMissing a}}", "1:3 unknown helper \"blockHelperMissing\""},
         {"{{log a}}", "1:3 the helper \"log\" is not supported"},
         {"{{#log a}}{{/log}}", "1:4 the helper \"log\" is not supported"},

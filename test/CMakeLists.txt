@@ -2,6 +2,8 @@ add_executable(testtemplater
     cache/hash_test.cpp
     config/config_test.cpp
     engine/data_test.cpp
+    engine/handlebars_test.cpp
+    engine/hostile_test.cpp
     engine/render_test.cpp
     engine/template_test.cpp
     engine/value_test.cpp
@@ -17,6 +19,9 @@ target_link_libraries(testtemplater PRIVATE
     GTest::gtest_main
     Threads::Threads
 )
+target_compile_definitions(testtemplater PRIVATE
+    TEMPLATER_HANDLEBARS_SPEC="${CMAKE_CURRENT_SOURCE_DIR}/handlebars/spec.json"
+)
 
 include(GoogleTest)
 gtest_discover_tests(testtemplater)
@@ -30,3 +35,11 @@ add_test(NAME configure-refuses-non-linux
         -G "${CMAKE_GENERATOR}" -DCMAKE_SYSTEM_NAME=FreeBSD)
 set_tests_properties(configure-refuses-non-linux PROPERTIES
     PASS_REGULAR_EXPRESSION "builds for Linux only")
+
+# Not a test: run it by hand, in a release build.
+add_executable(engine_bench bench/engine_bench.cpp)
+target_link_libraries(engine_bench PRIVATE templater_engine templater_warnings)
+
+if(TEMPLATER_FUZZ)
+    add_subdirectory(fuzz)
+endif()
