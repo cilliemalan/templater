@@ -2,6 +2,7 @@
 
 #include "templater/auth.h"
 #include "templater/cache.h"
+#include "templater/metrics.h"
 #include "templater/render_service.h"
 #include "templater/tls.h"
 
@@ -112,6 +113,10 @@ struct PendingReply {
     Reservation reservation; // against the buffered responses: the bytes still unsent
 };
 
+// What a reply is recorded as: a render is logged and counted in the
+// metrics, a reply to any other path only logged, and a probe neither.
+enum class Record { render, request, none };
+
 // What Server runs: an Http<false> for plain HTTP, or an Http<true> for HTTPS.
 class Engine {
 public:
@@ -134,10 +139,11 @@ public:
           service(this->config, cache) {}
 
     // Sends a reply, closing the connection afterwards when `close` is set,
-    // and logs it. What the client does not take at once is held, and counted
-    // against the buffered responses, until it does or the connection closes.
+    // and records it. What the client does not take at once is held, and
+    // counted against the buffered responses, until it does or the connection
+    // closes.
     void send(Response *res, Reply reply, Clock::time_point start, std::size_t body_bytes, bool close,
-              std::string_view allow = {}) {
+              Record record = Record::render, std::string_view allow = {}) {
         RequestLog entry;
         entry.status = reply.status;
         entry.error = reply.error;
@@ -170,7 +176,8 @@ public:
         entry.duration = Clock::now() - start;
         // The reply is under way, and `res` may be gone: nothing may throw from here.
         try {
-            log.request(entry);
+            if (record == Record::render) metrics.render(entry.error, entry.duration);
+            if (record != Record::none) log.request(entry);
         } catch (...) {
         }
     }
@@ -198,6 +205,7 @@ public:
         entry.body_bytes = body_bytes;
         entry.duration = Clock::now() - start;
         try {
+            metrics.aborted();
             log.request(entry);
         } catch (...) {
         }
@@ -278,6 +286,23 @@ public:
             return reply;
         }
         return error_reply(401, "unauthorized", "a client certificate signed by the trusted CA is required");
+    }
+
+    // GET /healthz: answered whenever the event loop is running, open to
+    // every client whatever the auth mode, and not logged.
+    void health(Response *res) {
+        Reply reply;
+        reply.content_type = "text/plain; charset=utf-8";
+        reply.body = "ok\n";
+        send(res, std::move(reply), Clock::now(), 0, false, Record::none);
+    }
+
+    // GET /metrics, in the Prometheus text format: open as /healthz is.
+    void report(Response *res) {
+        Reply reply;
+        reply.content_type = Metrics::kContentType;
+        reply.body = metrics.text(cache.stats(), ServerGauges{connections, buffered_bodies, buffered_responses});
+        send(res, std::move(reply), Clock::now(), 0, false, Record::none);
     }
 
     void render(Response *res, uWS::HttpRequest *req) {
@@ -522,12 +547,26 @@ public:
         app.post("/render", [this](auto *res, auto *req) { guard(res, [&] { render(res, req); }); });
         app.any("/render", [this](auto *res, auto *) {
             guard(res, [&] {
-                send(res, error_reply(405, "method_not_allowed", "use POST"), Clock::now(), 0, false, "POST");
+                send(res, error_reply(405, "method_not_allowed", "use POST"), Clock::now(), 0, false,
+                     Record::request, "POST");
             });
         });
+        // Probes need no key and no certificate.
+        app.get("/healthz", [this](auto *res, auto *) { guard(res, [&] { health(res); }); });
+        app.get("/metrics", [this](auto *res, auto *) { guard(res, [&] { report(res); }); });
+        for (const char *path : {"/healthz", "/metrics"}) {
+            app.any(path, [this](auto *res, auto *) {
+                guard(res, [&] {
+                    send(res, error_reply(405, "method_not_allowed", "use GET"), Clock::now(), 0, false,
+                         Record::request, "GET");
+                });
+            });
+        }
         // Without a route uWebSockets drops the connection.
         app.any("/*", [this](auto *res, auto *) {
-            guard(res, [&] { send(res, error_reply(404, "not_found", "no such path"), Clock::now(), 0, false); });
+            guard(res, [&] {
+                send(res, error_reply(404, "not_found", "no such path"), Clock::now(), 0, false, Record::request);
+            });
         });
 
         us_listen_socket_t *socket = nullptr;
@@ -575,6 +614,7 @@ public:
     std::optional<KeySet> keys; // in key mode
     TemplateCache cache;
     RenderService service;
+    Metrics metrics;
 
     std::size_t connections = 0;
     bool refusing = false; // over the connection cap since the last warning

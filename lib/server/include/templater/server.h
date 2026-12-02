@@ -15,6 +15,13 @@ namespace templater {
 //                  by the configured mode: 401 otherwise, decided before the
 //                  body is read, and the connection is closed
 //   /render        405 for any other method
+//   GET /healthz   200 "ok" while the event loop runs, for probes
+//   GET /metrics   counters and gauges in the Prometheus text format
+//   /healthz, /metrics  405 for any other method
+//
+// The probes are open in every auth mode, need neither a key nor a client
+// certificate, and are not logged. They are answered on the same event loop as
+// renders, so a render in progress delays them by up to the render timeout.
 //   anything else  404
 //
 // One request at a time per connection: uWebSockets closes a connection that

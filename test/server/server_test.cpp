@@ -79,12 +79,94 @@ TEST(Server, AnswersEveryError) {
     EXPECT_EQ(response.header("allow"), "POST");
     EXPECT_EQ(round_trip(port, "PUT /render HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}").status, 405);
 
-    for (const std::string path : {"/", "/nothing", "/render/x", "/healthz"}) {
+    for (const std::string path : {"/", "/nothing", "/render/x", "/healthz/x", "/metrics/x"}) {
         response = round_trip(port, get(path));
         EXPECT_EQ(response.status, 404) << path;
         EXPECT_EQ(error_code(response), "not_found") << path;
     }
     EXPECT_EQ(round_trip(port, post("/other", "{}")).status, 404);
+}
+
+TEST(Server, AnswersHealthChecksWithoutLoggingThem) {
+    RunningServer server;
+    Client client(server.port());
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(client.send(get("/healthz")));
+        const auto response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 200);
+        EXPECT_EQ(response->body, "ok\n");
+        EXPECT_EQ(response->header("content-type"), "text/plain; charset=utf-8");
+    }
+    for (const std::string path : {"/healthz", "/metrics"}) {
+        const Response response = round_trip(server.port(), post(path, "{}"));
+        EXPECT_EQ(response.status, 405) << path;
+        EXPECT_EQ(response.header("allow"), "GET") << path;
+    }
+    server.stop();
+    EXPECT_EQ(count_lines(server, "status=200"), 0u);
+    EXPECT_EQ(count_lines(server, "status=405"), 2u);
+}
+
+// The value of a sample in Prometheus text, or -1 when it is missing.
+long long sample(const std::string &text, const std::string &name) {
+    const std::string prefix = "\n" + name + " ";
+    const auto at = text.find(prefix);
+    if (at == std::string::npos) return -1;
+    return std::stoll(text.substr(at + prefix.size()));
+}
+
+TEST(Server, ReportsMetrics) {
+    RunningServer server;
+    const std::string hash = template_hash("Hi {{name}}");
+    const std::string by_hash = R"({"hash": ")" + hash + R"(", "data": {"name": "Ann"}})";
+    Client client(server.port());
+    for (const std::string &body : {by_hash, std::string(R"({"template": "Hi {{name}}", "data": {"name": "Ann"}})"),
+                                    by_hash, by_hash, std::string(R"({"template": "{{#if}}"})")}) {
+        ASSERT_TRUE(client.send(post("/render", body)));
+        ASSERT_TRUE(client.receive());
+    }
+    // Not renders: not counted.
+    EXPECT_EQ(round_trip(server.port(), get("/nothing")).status, 404);
+    EXPECT_EQ(round_trip(server.port(), get("/healthz")).status, 200);
+
+    ASSERT_TRUE(client.send(get("/metrics")));
+    const auto response = client.receive();
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response->status, 200);
+    EXPECT_EQ(response->header("content-type"), "text/plain; version=0.0.4; charset=utf-8");
+    const std::string text = "\n" + response->body;
+    EXPECT_EQ(sample(text, "templater_renders_total{result=\"ok\"}"), 3) << text;
+    EXPECT_EQ(sample(text, "templater_renders_total{result=\"template_not_cached\"}"), 1) << text;
+    EXPECT_EQ(sample(text, "templater_renders_total{result=\"template_invalid\"}"), 1) << text;
+    EXPECT_EQ(sample(text, "templater_render_duration_seconds_count"), 5) << text;
+    EXPECT_EQ(sample(text, "templater_render_duration_seconds_bucket{le=\"+Inf\"}"), 5) << text;
+    EXPECT_EQ(sample(text, "templater_cache_hits_total"), 2) << text;
+    EXPECT_EQ(sample(text, "templater_cache_misses_total"), 1) << text;
+    EXPECT_EQ(sample(text, "templater_cache_evictions_total"), 0) << text;
+    EXPECT_EQ(sample(text, "templater_cache_entries"), 1) << text;
+    EXPECT_EQ(sample(text, "templater_cache_bytes"), 4096) << text;
+    EXPECT_EQ(sample(text, "templater_connections"), 1) << text;
+    // No template content, data or hashes.
+    for (const std::string &secret : {hash, std::string("Hi "), std::string("Ann")}) {
+        EXPECT_EQ(text.find(secret), std::string::npos) << secret;
+    }
+}
+
+TEST(Server, CountsAbortedRenders) {
+    RunningServer server;
+    {
+        Client client(server.port());
+        ASSERT_TRUE(client.send("POST /render HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{"));
+        // Make sure the request has reached the server before closing.
+        EXPECT_EQ(round_trip(server.port(), get("/healthz")).status, 200);
+    }
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const std::string text = "\n" + round_trip(server.port(), get("/metrics")).body;
+        if (sample(text, "templater_renders_total{result=\"aborted\"}") == 1) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ADD_FAILURE() << "the aborted render was not counted";
 }
 
 TEST(Server, RefusesAnOversizedBodyByItsLengthAndCloses) {

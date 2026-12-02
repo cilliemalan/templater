@@ -13,6 +13,7 @@ add_executable(testtemplater
     server/auth_test.cpp
     server/envelope_test.cpp
     server/load_test.cpp
+    server/metrics_test.cpp
     server/render_service_test.cpp
     server/server_test.cpp
     server/tls_test.cpp

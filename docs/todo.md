@@ -170,15 +170,15 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [x] `client-cert` mode: any certificate signed by the configured CA is accepted. Refuse to start without a CA. The handshake accepts clients without a certificate, and `/render` answers them 401, checked before the body is read. A certificate that fails verification still fails the handshake.
 - [x] **Security:** authorize a render only when the native `SSL` handle has a peer certificate **and** `SSL_get_verify_result` is `X509_V_OK`. The verify result alone is also OK when no certificate was sent.
 - [x] Turn TLS session resumption off on the native `SSL_CTX` (no cache, no tickets). Tested: with the uSockets defaults and a client CA, every client that tries to resume fails the handshake, because no session ID context is set.
-- [x] Test client-cert mode with: no certificate, wrong CA, expired, self-signed, wrong key usage, valid. Only the valid one may render. Without a certificate, `/render` is 401 while `/healthz` and `/metrics` work. (They are not 401 yet; phase 8 must extend `ClientCertAuth.WithoutACertificateOnlyRenderIsRefused` to expect 200.)
+- [x] Test client-cert mode with: no certificate, wrong CA, expired, self-signed, wrong key usage, valid. Only the valid one may render. Without a certificate, `/render` is 401 while `/healthz` and `/metrics` work.
 - [x] Test that `key` and `client-cert` refuse plaintext, and every refused startup combination.
 
 ## 8. Health and metrics
 
-- [ ] `GET /healthz` and `GET /metrics` on the normal port. No separate listener.
-- [ ] Both are open in every auth mode, needing neither a key nor a certificate.
-- [ ] Prometheus text format: renders by result, cache hits, misses, evictions, bytes and entries, connections, and a latency histogram. No template content, data, or per-hash labels.
-- [ ] Document that probes can be delayed while renders run, so probe timeouts should be a second or more.
+- [x] `GET /healthz` and `GET /metrics` on the normal port. No separate listener.
+- [x] Both are open in every auth mode, needing neither a key nor a certificate.
+- [x] Prometheus text format: renders by result, cache hits, misses, evictions, bytes and entries, connections, and a latency histogram. No template content, data, or per-hash labels.
+- [x] Document that probes can be delayed while renders run, so probe timeouts should be a second or more.
 
 ## 9. Docker image
 

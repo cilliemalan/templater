@@ -247,6 +247,11 @@ TEST_F(KeyAuth, OtherPathsNeedNoKey) {
     response = request(*client, get("/render"));
     ASSERT_TRUE(response);
     EXPECT_EQ(response->status, 405);
+    for (const std::string path : {"/healthz", "/metrics"}) {
+        response = request(*client, get(path));
+        ASSERT_TRUE(response) << path;
+        EXPECT_EQ(response->status, 200) << path;
+    }
 }
 
 class ClientCertAuth : public ::testing::Test {
@@ -343,7 +348,7 @@ TEST_F(ClientCertAuth, WithoutACertificateOnlyRenderIsRefused) {
         ASSERT_TRUE(client.send(get(path)));
         const auto response = client.receive();
         ASSERT_TRUE(response) << path;
-        EXPECT_NE(response->status, 401) << path;
+        EXPECT_EQ(response->status, path == "/nothing-here" ? 404 : 200) << path;
     }
     // Refused before the body is read, and closed.
     ASSERT_TRUE(client.send("POST /render HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n"));

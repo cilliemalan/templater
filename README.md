@@ -81,8 +81,8 @@ known.
 | 400 | `invalid_hash` | `hash` is not 64 lowercase hex characters |
 | 401 | `unauthorized` | No valid key (`key` mode, with `WWW-Authenticate: Bearer`) or no client certificate (`client-cert` mode). Decided before the body is read; the connection is closed |
 | 404 | `template_not_cached` | The hash is not in the cache: send the template |
-| 404 | `not_found` | Any path but `/render` |
-| 405 | `method_not_allowed` | `/render` with a method other than `POST` |
+| 404 | `not_found` | Any path but `/render`, `/healthz` and `/metrics` |
+| 405 | `method_not_allowed` | `/render` with a method other than `POST`, or `/healthz` or `/metrics` with one other than `GET` |
 | 408 | `request_timeout` | The body took longer than `TEMPLATER_RECEIVE_TIMEOUT` to arrive. The connection is closed |
 | 413 | `body_too_large` | The body is over `TEMPLATER_MAX_BODY_SIZE`. The connection is closed |
 | 413 | `template_too_large`, `data_too_large`, `json_too_deep` | Over the other limits |
@@ -123,6 +123,29 @@ Memory for requests in flight is capped:
 - A reply counts against `TEMPLATER_MAX_BUFFERED_RESPONSES` for the bytes the
   client has not taken yet. While that total is at its cap, new requests are
   answered `503 overloaded` without being read or rendered.
+
+## Health and metrics
+
+`GET /healthz` answers `200` with `ok` while the server runs. `GET /metrics`
+answers in the Prometheus text format. Both are on the normal port, are open
+in every auth mode (no key or client certificate needed), and are not logged.
+
+| Metric | Type | |
+|---|---|---|
+| `templater_renders_total{result}` | counter | Requests to `/render`, by `result`: `ok`, an error code from the table above, or `aborted` |
+| `templater_render_duration_seconds` | histogram | From a `/render` request's headers to its reply, aborted requests aside |
+| `templater_cache_hits_total`, `templater_cache_misses_total` | counter | Cache lookups by hash |
+| `templater_cache_evictions_total` | counter | Templates evicted to stay within the cache limits |
+| `templater_cache_bytes`, `templater_cache_entries` | gauge | The cache's size on disk (each file rounded up to 4 KiB) and its templates |
+| `templater_connections` | gauge | Open connections |
+| `templater_buffered_request_bytes`, `templater_buffered_response_bytes` | gauge | What counts against `TEMPLATER_MAX_BUFFERED_BODIES` and `TEMPLATER_MAX_BUFFERED_RESPONSES` |
+
+No metric carries template content, data or hashes.
+
+The probes are answered on the same single thread as renders, so a render in
+progress delays them by up to `TEMPLATER_RENDER_TIMEOUT`, and several queued
+renders by more. Give liveness and readiness probes a timeout of a second or
+more, and several failures before acting.
 
 ## Configuration
 
