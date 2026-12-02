@@ -108,6 +108,31 @@ TEST(Server, AnswersHealthChecksWithoutLoggingThem) {
     EXPECT_EQ(count_lines(server, "status=405"), 2u);
 }
 
+TEST(Server, ClosesAfterAnsweringABodyOnlyRenderReads) {
+    RunningServer server;
+    // Only the headers: the reply must not wait for a body it will not read.
+    for (const std::string request :
+         {"GET /healthz HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n",
+          "POST /metrics HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n",
+          "PUT /render HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+          "POST /other HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n"}) {
+        Client client(server.port());
+        ASSERT_TRUE(client.send(request));
+        auto response = client.receive();
+        ASSERT_TRUE(response) << request;
+        EXPECT_EQ(response->header("connection"), "close") << request;
+        EXPECT_TRUE(client.closed()) << request;
+    }
+    // Without a body the connection stays open.
+    Client client(server.port());
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_TRUE(client.send("GET /healthz HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"));
+        auto response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 200);
+    }
+}
+
 // The value of a sample in Prometheus text, or -1 when it is missing.
 long long sample(const std::string &text, const std::string &name) {
     const std::string prefix = "\n" + name + " ";

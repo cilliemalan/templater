@@ -197,4 +197,4 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [x] Load benchmark over keep-alive connections: report throughput and latency for 100 KB templates per replica, and how many replicas 1,000 renders/s takes. Reported, not a pass/fail gate.
 - [x] Soak test: hours of mixed valid and hostile traffic with cache churn. Memory, file descriptors and disk use must stay flat.
 - [x] README: API with the hash-then-supply flow and a client example, template language and every difference from Handlebars and SendGrid, configuration reference, auth and TLS, Docker, scaling with replicas.
-- [ ] Security review of the finished code: parser, cache paths, auth, limits.
+- [x] Security review of the finished code: parser, cache paths, auth, limits. Findings and fixes in [security-review.md](security-review.md).

@@ -132,6 +132,11 @@ TemplateCache::TemplateCache(const std::string &directory, CacheLimits limits, W
     if (dir.get() < 0) {
         throw os_error(errno, "cannot open " + directory + "/" + kSubdirectory);
     }
+    // A subdirectory left by someone else may be open to other users: it
+    // holds untrusted templates that only we should read or replace.
+    if (::fchmod(dir.get(), 0700) != 0) {
+        throw os_error(errno, "cannot restrict " + directory + "/" + kSubdirectory + " to its owner");
+    }
     // flock belongs to this open file description, so it also excludes a
     // second cache in the same process.
     if (::flock(dir.get(), LOCK_EX | LOCK_NB) != 0) {
@@ -208,9 +213,12 @@ std::optional<std::string> TemplateCache::lookup(std::string_view hash) {
     }
     const Lru::iterator entry = found->second;
 
-    const Fd fd(::openat(dir_, entry->hash.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    // Non-blocking, so that a FIFO or device in its place cannot stall the
+    // event loop, and then only a regular file is read.
+    const Fd fd(::openat(dir_, entry->hash.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     std::optional<std::string> bytes;
-    if (fd.get() >= 0) {
+    struct stat st {};
+    if (fd.get() >= 0 && ::fstat(fd.get(), &st) == 0 && S_ISREG(st.st_mode)) {
         bytes = read_exactly(fd.get(), entry->size);
     }
     if (!bytes) {
@@ -246,8 +254,14 @@ void TemplateCache::insert(std::string_view hash, std::string_view bytes) {
     const std::string temp = name + std::string(kTempSuffix);
     int error = 0;
     {
-        Fd fd(::openat(dir_, temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600));
-        error = fd.get() < 0 ? errno : write_all(fd.get(), bytes);
+        // Created afresh: whatever has the name already (a leftover, or a
+        // hard link to some other file) is unlinked, never truncated.
+        if (::unlinkat(dir_, temp.c_str(), 0) != 0 && errno != ENOENT && errno != EISDIR) {
+            error = errno;
+        }
+        Fd fd(error != 0 ? -1
+                         : ::openat(dir_, temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+        if (error == 0) error = fd.get() < 0 ? errno : write_all(fd.get(), bytes);
         if (error == 0 && ::close(fd.release()) != 0) {
             error = errno;
         }

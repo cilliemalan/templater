@@ -7,6 +7,7 @@
 #include "templater/tls.h"
 
 #include <App.h>
+#include <openssl/err.h>
 #include <openssl/ssl.h>
 
 #include <algorithm>
@@ -29,6 +30,19 @@ using Clock = std::chrono::steady_clock;
 // How often the event loop checks for shutdown signals and, while shutting
 // down, for connections that have gone idle.
 constexpr int tick_interval_ms = 50;
+
+// ECDHE key exchange and AEAD ciphers, for RSA and ECDSA certificates.
+constexpr const char *tls12_ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                                      "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
+                                      "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+
+// Whether a request says a body follows. Only /render reads one: any other
+// path closes the connection after its reply rather than read and discard a
+// body of any size, with no deadline.
+bool declares_body(uWS::HttpRequest *req) {
+    const std::string_view length = req->getHeader("content-length");
+    return !req->getHeader("transfer-encoding").empty() || (!length.empty() && length != "0");
+}
 
 // Exposes the bytes a response's socket still holds in user space, which
 // uWebSockets keeps protected.
@@ -290,19 +304,19 @@ public:
 
     // GET /healthz: answered whenever the event loop is running, open to
     // every client whatever the auth mode, and not logged.
-    void health(Response *res) {
+    void health(Response *res, bool close) {
         Reply reply;
         reply.content_type = "text/plain; charset=utf-8";
         reply.body = "ok\n";
-        send(res, std::move(reply), Clock::now(), 0, false, Record::none);
+        send(res, std::move(reply), Clock::now(), 0, close, Record::none);
     }
 
     // GET /metrics, in the Prometheus text format: open as /healthz is.
-    void report(Response *res) {
+    void report(Response *res, bool close) {
         Reply reply;
         reply.content_type = Metrics::kContentType;
         reply.body = metrics.text(cache.stats(), ServerGauges{connections, buffered_bodies, buffered_responses});
-        send(res, std::move(reply), Clock::now(), 0, false, Record::none);
+        send(res, std::move(reply), Clock::now(), 0, close, Record::none);
     }
 
     void render(Response *res, uWS::HttpRequest *req) {
@@ -542,30 +556,44 @@ public:
             SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
             SSL_CTX_set_options(context, SSL_OP_NO_TICKET);
             SSL_CTX_set_num_tickets(context, 0);
+            // No renegotiation, which could swap the client certificate
+            // checked before the body for another, and no compression.
+            SSL_CTX_set_options(context, SSL_OP_NO_RENEGOTIATION | SSL_OP_NO_COMPRESSION |
+                                             SSL_OP_CIPHER_SERVER_PREFERENCE);
+            // TLS 1.2 only with forward secrecy and AEAD ciphers, instead of
+            // OpenSSL's default list, which also has CBC and RSA key exchange.
+            // TLS 1.3's suites all qualify already.
+            if (SSL_CTX_set_cipher_list(context, tls12_ciphers) != 1) {
+                ERR_clear_error();
+                log.error("cannot set the TLS 1.2 ciphers");
+                on_listen(0);
+                return false;
+            }
         }
         app.filter([this](auto *res, int change) { connection(res, change); });
         app.post("/render", [this](auto *res, auto *req) { guard(res, [&] { render(res, req); }); });
-        app.any("/render", [this](auto *res, auto *) {
+        app.any("/render", [this](auto *res, auto *req) {
             guard(res, [&] {
-                send(res, error_reply(405, "method_not_allowed", "use POST"), Clock::now(), 0, false,
+                send(res, error_reply(405, "method_not_allowed", "use POST"), Clock::now(), 0, declares_body(req),
                      Record::request, "POST");
             });
         });
         // Probes need no key and no certificate.
-        app.get("/healthz", [this](auto *res, auto *) { guard(res, [&] { health(res); }); });
-        app.get("/metrics", [this](auto *res, auto *) { guard(res, [&] { report(res); }); });
+        app.get("/healthz", [this](auto *res, auto *req) { guard(res, [&] { health(res, declares_body(req)); }); });
+        app.get("/metrics", [this](auto *res, auto *req) { guard(res, [&] { report(res, declares_body(req)); }); });
         for (const char *path : {"/healthz", "/metrics"}) {
-            app.any(path, [this](auto *res, auto *) {
+            app.any(path, [this](auto *res, auto *req) {
                 guard(res, [&] {
-                    send(res, error_reply(405, "method_not_allowed", "use GET"), Clock::now(), 0, false,
+                    send(res, error_reply(405, "method_not_allowed", "use GET"), Clock::now(), 0, declares_body(req),
                          Record::request, "GET");
                 });
             });
         }
         // Without a route uWebSockets drops the connection.
-        app.any("/*", [this](auto *res, auto *) {
+        app.any("/*", [this](auto *res, auto *req) {
             guard(res, [&] {
-                send(res, error_reply(404, "not_found", "no such path"), Clock::now(), 0, false, Record::request);
+                send(res, error_reply(404, "not_found", "no such path"), Clock::now(), 0, declares_body(req),
+                     Record::request);
             });
         });
 

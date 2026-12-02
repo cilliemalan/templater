@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <openssl/err.h>
+
 namespace {
 
 using namespace server_test;
@@ -65,6 +67,42 @@ TEST(Tls, RefusesTlsOlderThan12) {
     const auto context = client_context(certificate);
     Client client(server.port(), context.get());
     EXPECT_TRUE(client.connected());
+}
+
+TEST(Tls, OffersTls12OnlyForwardSecretAeadCiphers) {
+    const Certificate certificate;
+    const TlsFiles files(certificate);
+    RunningServer server(files.config());
+    for (const char *cipher : {"ECDHE-ECDSA-AES128-SHA256", "ECDHE-ECDSA-AES256-SHA", "ECDHE-ECDSA-AES128-SHA"}) {
+        const auto context = client_context(certificate, TLS1_2_VERSION, TLS1_2_VERSION);
+        ASSERT_EQ(SSL_CTX_set_cipher_list(context.get(), cipher), 1) << cipher;
+        Client client(server.port(), context.get());
+        EXPECT_FALSE(client.connected()) << cipher;
+    }
+    for (const char *cipher : {"ECDHE-ECDSA-AES128-GCM-SHA256", "ECDHE-ECDSA-CHACHA20-POLY1305"}) {
+        const auto context = client_context(certificate, TLS1_2_VERSION, TLS1_2_VERSION);
+        ASSERT_EQ(SSL_CTX_set_cipher_list(context.get(), cipher), 1) << cipher;
+        Client client(server.port(), context.get());
+        ASSERT_TRUE(client.connected()) << cipher;
+        EXPECT_STREQ(SSL_get_cipher_name(client.ssl()), cipher);
+        ASSERT_TRUE(client.send(post("/render", R"({"template": "ok"})")));
+        auto response = client.receive();
+        ASSERT_TRUE(response) << cipher;
+        EXPECT_EQ(response->body, "ok");
+    }
+}
+
+TEST(Tls, RefusesRenegotiation) {
+    const Certificate certificate;
+    const TlsFiles files(certificate);
+    RunningServer server(files.config());
+    const auto context = client_context(certificate, TLS1_2_VERSION, TLS1_2_VERSION);
+    Client client(server.port(), context.get());
+    ASSERT_TRUE(client.connected());
+    ASSERT_EQ(SSL_renegotiate(client.ssl()), 1);
+    // The server answers the new ClientHello with a no_renegotiation alert.
+    EXPECT_NE(SSL_do_handshake(client.ssl()), 1);
+    ERR_clear_error();
 }
 
 TEST(Tls, RefusesPlainHttpOnATlsPort) {

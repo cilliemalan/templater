@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -182,6 +183,37 @@ TEST_F(TemplateCacheTest, ALostFileIsAMiss) {
     // It can be supplied again.
     put("missing");
     EXPECT_EQ(cache.lookup(missing), "missing");
+}
+
+TEST_F(TemplateCacheTest, ANonRegularFileIsAMissWithoutBlocking) {
+    TemplateCache &cache = open();
+    const std::string hash = put("fifo");
+    fs::remove(dir_ / hash);
+    ASSERT_EQ(::mkfifo((dir_ / hash).c_str(), 0600), 0);
+    // Opening a FIFO for reading would wait for a writer.
+    EXPECT_FALSE(cache.lookup(hash));
+    EXPECT_FALSE(cache.contains(hash));
+    EXPECT_EQ(cache.stats().entries, 0u);
+}
+
+TEST_F(TemplateCacheTest, InsertNeverWritesThroughALinkedTemporaryFile) {
+    TemplateCache &cache = open();
+    const std::string text = "linked";
+    const std::string hash = template_hash(text);
+    write_file(root_ / "foreign", "keep");
+    fs::create_hard_link(root_ / "foreign", dir_ / (hash + ".tmp"));
+    cache.insert(hash, text);
+    EXPECT_EQ(cache.lookup(hash), text);
+    std::ifstream foreign(root_ / "foreign");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(foreign), {}), "keep");
+    EXPECT_TRUE(warnings_.empty());
+}
+
+TEST_F(TemplateCacheTest, RestrictsTheSubdirectoryToItsOwner) {
+    fs::create_directories(dir_);
+    fs::permissions(dir_, fs::perms::all);
+    open();
+    EXPECT_EQ(fs::status(dir_).permissions(), fs::perms::owner_all);
 }
 
 TEST_F(TemplateCacheTest, AFailedWriteIsOnlyAWarning) {

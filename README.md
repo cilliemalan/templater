@@ -148,6 +148,10 @@ Slow clients are cut off:
 - So a request's body must also arrive in full within
   `TEMPLATER_RECEIVE_TIMEOUT` of its headers, or it is answered
   `408 request_timeout` and the connection is closed.
+- Only `POST /render` reads a body. A request to any other path (or method)
+  that declares one, with a nonzero `Content-Length` or a `Transfer-Encoding`,
+  is answered and its connection closed, rather than the body read and thrown
+  away.
 
 Memory for requests in flight is capped:
 
@@ -390,6 +394,8 @@ With a certificate and key, the server speaks only HTTPS, over TLS 1.2 or 1.3.
 Startup fails unless both files load and the key belongs to the certificate. To
 rotate them, replace the files and restart. TLS sessions are never resumed
 (no session cache and no tickets), so every connection makes a full handshake.
+TLS 1.2 offers only ECDHE key exchange with AES-GCM or ChaCha20-Poly1305, and
+TLS 1.3 its standard suites. Renegotiation and compression are off.
 
 `TEMPLATER_AUTH` decides who may render. Only `POST /render` is guarded; other
 paths stay open in every mode. Both modes other than `none` refuse to start
