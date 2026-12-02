@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <memory_resource>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -422,6 +423,79 @@ TEST(Template, StopsAtItsDeadline) {
     // Time enough.
     EXPECT_TRUE(result.parse(source, error, Template::default_max_nesting,
                              std::chrono::steady_clock::now() + std::chrono::seconds(60)));
+}
+
+// Counts the bytes it has handed out and not had back.
+class Recording final : public std::pmr::memory_resource {
+public:
+    std::size_t bytes = 0;
+
+private:
+    void *do_allocate(std::size_t size, std::size_t alignment) override {
+        bytes += size;
+        return std::pmr::new_delete_resource()->allocate(size, alignment);
+    }
+    void do_deallocate(void *p, std::size_t size, std::size_t alignment) override {
+        bytes -= size;
+        std::pmr::new_delete_resource()->deallocate(p, size, alignment);
+    }
+    bool do_is_equal(const std::pmr::memory_resource &other) const noexcept override { return this == &other; }
+};
+
+struct Measured {
+    std::size_t memory_bytes;
+    std::size_t arena_bytes;  // what the arena took from the default resource
+    std::size_t source_bytes; // what the source took from the heap
+};
+
+Measured measure(std::string source) {
+    // A short source is stored inside the string; a long one, on the heap.
+    const std::size_t source_bytes = source.capacity() > std::string().capacity() ? source.capacity() + 1 : 0;
+    Recording recording;
+    std::pmr::memory_resource *previous = std::pmr::set_default_resource(&recording);
+    Measured result{};
+    {
+        Template parsed;
+        TemplateError error;
+        const bool ok = parsed.parse(std::move(source), error);
+        std::pmr::set_default_resource(previous);
+        EXPECT_TRUE(ok) << error.message;
+        result = {parsed.memory_bytes(), recording.bytes, source_bytes};
+    }
+    // Everything is given back.
+    EXPECT_EQ(recording.bytes, 0u);
+    return result;
+}
+
+std::string repeated(std::string_view part, std::size_t times) {
+    std::string result;
+    for (std::size_t i = 0; i < times; ++i) result += part;
+    return result;
+}
+
+TEST(Template, MeasuresItsMemory) {
+    EXPECT_EQ(Template().memory_bytes(), 0u);
+
+    // The fixed part: what is neither the arena nor the source.
+    const Measured empty = measure("");
+    EXPECT_EQ(empty.source_bytes, 0u);
+    const std::size_t fixed = empty.memory_bytes - empty.arena_bytes;
+    EXPECT_GT(fixed, 0u);
+    EXPECT_LT(fixed, 1024u);
+
+    // Everything else is counted exactly.
+    const Measured text = measure(repeated("hello, world ", 1000));
+    const Measured tags = measure(repeated("{{#if a}}{{b.c}} and {{d}}{{else}}{{e}}{{/if}}", 1000));
+    const Measured small_tags = measure(repeated("{{#if a}}{{b.c}} and {{d}}{{else}}{{e}}{{/if}}", 10));
+    for (const Measured &m : {text, tags, small_tags})
+        EXPECT_EQ(m.memory_bytes, fixed + m.arena_bytes + m.source_bytes);
+
+    // And grows with the content.
+    EXPECT_GT(text.memory_bytes, empty.memory_bytes + 13000);
+    EXPECT_GT(tags.memory_bytes, small_tags.memory_bytes);
+    // Tags take much more than their text; text, about nothing more.
+    EXPECT_GT(tags.arena_bytes, 4 * text.arena_bytes);
+    EXPECT_GT(tags.memory_bytes, tags.source_bytes * 2);
 }
 
 // Every prefix is either valid or an error. Mainly for the sanitizers.

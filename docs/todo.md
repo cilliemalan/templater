@@ -15,9 +15,9 @@ Don't run long background tasks. Breaking changes are fine.
 
 ## 1. Engine: measure a template's memory
 
-- [ ] Give `Template::Storage`'s `monotonic_buffer_resource` a counting upstream resource that records the bytes it hands out.
-- [ ] Add `Template::memory_bytes()`: the arena's chunks, plus `source.capacity()`, plus `sizeof(Storage)`.
-- [ ] Tests: an empty template, a text-only template and a tag-heavy template report sizes that grow with their content; the count matches what the upstream allocated.
+- [x] Give `Template::Storage`'s `monotonic_buffer_resource` a counting upstream resource that records the bytes it hands out.
+- [x] Add `Template::memory_bytes()`: the arena's chunks, plus `source.capacity()`, plus `sizeof(Storage)`.
+- [x] Tests: an empty template, a text-only template and a tag-heavy template report sizes that grow with their content; the count matches what the upstream allocated.
 
 ## 2. Cache: in-memory LRU of templates
 

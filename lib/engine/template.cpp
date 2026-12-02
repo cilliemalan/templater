@@ -973,11 +973,35 @@ Position position_in(std::string_view source, std::size_t offset) {
     return position;
 }
 
+// Hands out memory from the default resource at the time it was made, and
+// counts the bytes that are out.
+class CountingResource final : public std::pmr::memory_resource {
+public:
+    std::size_t bytes() const { return bytes_; }
+
+private:
+    void *do_allocate(std::size_t bytes, std::size_t alignment) override {
+        void *p = upstream_->allocate(bytes, alignment);
+        bytes_ += bytes;
+        return p;
+    }
+    void do_deallocate(void *p, std::size_t bytes, std::size_t alignment) override {
+        upstream_->deallocate(p, bytes, alignment);
+        bytes_ -= bytes;
+    }
+    bool do_is_equal(const std::pmr::memory_resource &other) const noexcept override { return this == &other; }
+
+    std::pmr::memory_resource *upstream_ = std::pmr::get_default_resource();
+    std::size_t bytes_ = 0;
+};
+
 } // namespace
 
 struct Template::Storage {
     std::string source;
-    std::pmr::monotonic_buffer_resource memory;
+    // Declared before the arena, which returns its chunks to it.
+    CountingResource chunks;
+    std::pmr::monotonic_buffer_resource memory{&chunks};
     const Statement *root = nullptr;
     std::size_t slot_count = 0;
 };
@@ -1012,6 +1036,15 @@ bool Template::parse(std::string source, TemplateError &error, std::size_t max_n
 const Statement *Template::root() const { return storage_ ? storage_->root : nullptr; }
 
 std::size_t Template::slot_count() const { return storage_ ? storage_->slot_count : 0; }
+
+std::size_t Template::memory_bytes() const {
+    if (!storage_) return 0;
+    // A short source lives inside the string, so inside `Storage`; a longer
+    // one is on the heap, with room for its terminating null.
+    const std::string &source = storage_->source;
+    const std::size_t source_bytes = source.capacity() > std::string().capacity() ? source.capacity() + 1 : 0;
+    return sizeof(Storage) + source_bytes + storage_->chunks.bytes();
+}
 
 Position Template::position(std::size_t offset) const {
     return position_in(storage_ ? std::string_view(storage_->source) : std::string_view(), offset);

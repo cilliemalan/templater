@@ -56,6 +56,11 @@ public:
     // How many block parameters are ever in scope together.
     std::size_t slot_count() const;
 
+    // The memory this template holds: its storage, the heap memory of its
+    // source, and the chunks of its AST's arena, which are allocated from the
+    // default memory resource at the time it was parsed. 0 if it holds none.
+    std::size_t memory_bytes() const;
+
     // The place of an offset found in the AST.
     Position position(std::size_t offset) const;
 
