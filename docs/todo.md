@@ -149,8 +149,8 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [x] Everything runs on the event-loop thread. Once a body is complete, parse, render and respond synchronously, with no queue.
 - [x] Apply the wall-clock deadline to template parsing as well as rendering. Calibrate the step budget and deadline from the phase 2 benchmark: a maximum-size legitimate template must fit comfortably.
 - [x] Register `onAborted` while a body is arriving, and drop the request's state when it fires.
-- [ ] Enforce the connection cap with `filter`, and the body and response caps with `503`. Release every reservation on every path, including aborts.
-- [ ] Count responses still unsent to slow clients against the response cap.
+- [x] Enforce the connection cap with `filter`, and the body and response caps with `503`. Release every reservation on every path, including aborts.
+- [x] Count responses still unsent to slow clients against the response cap.
 - [ ] One request at a time per connection, no pipelining. Clients wanting parallel renders open more connections. uWebSockets already closes a connection that sends a request while another is pending: test and document it.
 - [ ] uWebSockets hard-codes a 10 s idle timeout and resets it as body bytes arrive. Accept and document it, and add our own total deadline for receiving a request.
 - [x] Catch allocation failure and exceptions around each request: fail that request only.

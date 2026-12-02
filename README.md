@@ -89,12 +89,24 @@ known.
 | 422 | `step_limit`, `output_too_large`, `render_timeout` | The render went over a limit. `render_timeout` covers parsing and rendering together |
 | 500 | `internal_error` | The request failed unexpectedly. Only that request fails |
 | 503 | `out_of_memory` | The server ran out of memory for this request, with `Retry-After` |
+| 503 | `overloaded` | Request bodies being received, or replies not yet taken by slow clients, are over `TEMPLATER_MAX_BUFFERED_BODIES` or `TEMPLATER_MAX_BUFFERED_RESPONSES`, with `Retry-After`. When the body was not read, the connection is closed |
 
 A connection serves one request at a time; open more connections for parallel
 renders. Each request is parsed, rendered and answered on the one event-loop
 thread as soon as its body is complete, with no queue, so a slow render delays
 the others by at most the render timeout. A request whose connection closes
 before it is answered is logged with `status=0 error=aborted`. Bodies may be sent with `Content-Length` or chunked.
+
+Memory for requests in flight is capped:
+
+- Connections over `TEMPLATER_MAX_CONNECTIONS` are closed as soon as they are
+  accepted, and a warning is logged.
+- A body counts against `TEMPLATER_MAX_BUFFERED_BODIES` from its headers
+  (its `Content-Length`) or, when chunked, as it arrives, until it is
+  answered or its connection closes.
+- A reply counts against `TEMPLATER_MAX_BUFFERED_RESPONSES` for the bytes the
+  client has not taken yet. While that total is at its cap, new requests are
+  answered `503 overloaded` without being read or rendered.
 
 ## Configuration
 
@@ -113,9 +125,9 @@ variable, or an invalid value, stops startup with an error naming it.
 | `TEMPLATER_MAX_JSON_NESTING` | `64` | Arrays and objects in the request body, the body included |
 | `TEMPLATER_MAX_STEPS` | `1000000` | Per render |
 | `TEMPLATER_RENDER_TIMEOUT` | `100ms` | Parse and render |
-| `TEMPLATER_MAX_CONNECTIONS` | `1024` | |
-| `TEMPLATER_MAX_BUFFERED_BODIES` | `256MiB` | Total |
-| `TEMPLATER_MAX_BUFFERED_RESPONSES` | `256MiB` | Total |
+| `TEMPLATER_MAX_CONNECTIONS` | `1024` | More are closed on accept |
+| `TEMPLATER_MAX_BUFFERED_BODIES` | `256MiB` | Total of request bodies being received |
+| `TEMPLATER_MAX_BUFFERED_RESPONSES` | `256MiB` | Total of replies not yet taken by clients |
 | `TEMPLATER_CACHE_MAX_SIZE` | `1GiB` | Each file rounded up to 4 KiB |
 | `TEMPLATER_CACHE_MAX_ENTRIES` | `100000` | |
 | `TEMPLATER_SHUTDOWN_GRACE` | `10s` | May be `0s` |

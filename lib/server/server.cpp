@@ -5,8 +5,10 @@
 
 #include <App.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -17,12 +19,56 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Response = uWS::HttpResponse<false>;
 
+// Bytes held against one of the totals, the buffered request bodies or the
+// buffered responses. Released when destroyed, so no path can leak it.
+class Reservation {
+public:
+    explicit Reservation(std::uint64_t &total) : total_(&total) {}
+    ~Reservation() { release(); }
+    Reservation(const Reservation &) = delete;
+    Reservation &operator=(const Reservation &) = delete;
+
+    std::uint64_t amount() const { return amount_; }
+
+    // Grows the reservation to `amount`, unless that would take the total over
+    // `cap`. Shrinking always succeeds.
+    bool resize(std::uint64_t amount, std::uint64_t cap) {
+        if (amount > amount_ && amount - amount_ > cap - std::min(cap, *total_)) return false;
+        set(amount);
+        return true;
+    }
+
+    // Sets the reservation to `amount` whatever the cap: for bytes already held.
+    void set(std::uint64_t amount) {
+        *total_ = *total_ - amount_ + amount;
+        amount_ = amount;
+    }
+
+    void release() { set(0); }
+
+private:
+    std::uint64_t *total_;
+    std::uint64_t amount_ = 0;
+};
+
 // A request to /render whose body is arriving.
 struct PendingRender {
+    explicit PendingRender(std::uint64_t &buffered_bodies) : reservation(buffered_bodies) {}
+
     Clock::time_point start;
     std::string body;
     std::size_t received = 0; // bytes of body so far
     bool done = false;        // answered: ignore whatever else arrives
+    Reservation reservation;  // against the buffered bodies, covering body's capacity
+};
+
+// A reply's body that the client has not taken yet.
+struct PendingReply {
+    explicit PendingReply(std::uint64_t &buffered_responses) : reservation(buffered_responses) {}
+
+    std::string body;
+    bool close = false;
+    Reservation reservation; // against the buffered responses: the bytes still unsent
 };
 
 } // namespace
@@ -35,16 +81,10 @@ struct Server::State {
           service(this->config, cache) {}
 
     // Sends a reply, closing the connection afterwards when `close` is set,
-    // and logs it.
-    void send(Response *res, const Reply &reply, Clock::time_point start, std::size_t body_bytes, bool close,
+    // and logs it. What the client does not take at once is held, and counted
+    // against the buffered responses, until it does or the connection closes.
+    void send(Response *res, Reply reply, Clock::time_point start, std::size_t body_bytes, bool close,
               std::string_view allow = {}) {
-        res->writeStatus(status_line(reply.status));
-        res->writeHeader("Content-Type", reply.content_type);
-        if (!reply.hash.empty()) res->writeHeader("Template-Hash", reply.hash);
-        if (!allow.empty()) res->writeHeader("Allow", allow);
-        if (reply.retry_after != 0) res->writeHeader("Retry-After", static_cast<std::uint64_t>(reply.retry_after));
-        res->end(reply.body, close);
-
         RequestLog entry;
         entry.status = reply.status;
         entry.error = reply.error;
@@ -52,12 +92,45 @@ struct Server::State {
         entry.body_bytes = body_bytes;
         entry.template_bytes = reply.template_bytes;
         entry.output_bytes = reply.output_bytes;
+
+        res->writeStatus(status_line(reply.status));
+        res->writeHeader("Content-Type", reply.content_type);
+        if (!reply.hash.empty()) res->writeHeader("Template-Hash", reply.hash);
+        if (!allow.empty()) res->writeHeader("Allow", allow);
+        if (reply.retry_after != 0) res->writeHeader("Retry-After", static_cast<std::uint64_t>(reply.retry_after));
+
+        auto pending = std::make_shared<PendingReply>(buffered_responses);
+        pending->body = std::move(reply.body);
+        pending->close = close;
+        if (!write(res, *pending)) {
+            res->onWritable([this, res, pending](std::uintmax_t) { return write(res, *pending); });
+            res->onAborted([pending] {
+                pending->reservation.release();
+                std::string().swap(pending->body);
+            });
+        }
+
         entry.duration = Clock::now() - start;
-        // The reply is sent, and `res` may be gone: nothing may throw from here.
+        // The reply is under way, and `res` may be gone: nothing may throw from here.
         try {
             log.request(entry);
         } catch (...) {
         }
+    }
+
+    // Writes as much of a reply's body as the socket takes. Returns true once
+    // the whole reply is sent.
+    bool write(Response *res, PendingReply &pending) {
+        const std::uintmax_t offset = res->getWriteOffset();
+        const std::string_view rest = std::string_view(pending.body).substr(static_cast<std::size_t>(offset));
+        const auto [ok, done] = res->tryEnd(rest, pending.body.size(), pending.close);
+        if (done) {
+            pending.reservation.release();
+            std::string().swap(pending.body);
+            return true;
+        }
+        pending.reservation.set(pending.body.size() - res->getWriteOffset());
+        return ok;
     }
 
     // Logs a request that the client gave up on before it was answered.
@@ -82,6 +155,38 @@ struct Server::State {
         }
     }
 
+    // Too many bytes are buffered already, in request bodies or in responses.
+    static Reply overloaded(std::string_view what) {
+        Reply reply = error_reply(503, "overloaded", std::string("too many ") + std::string(what) +
+                                                         " are buffered: try again later");
+        reply.retry_after = 1;
+        return reply;
+    }
+
+    bool responses_full() const { return buffered_responses >= config.max_buffered_responses; }
+
+    // Counts a connection opening (+1) or closing (-1), and closes one that
+    // would go over the cap.
+    void connection(Response *res, int change) {
+        if (change < 0) {
+            --connections;
+            return;
+        }
+        ++connections;
+        if (connections <= config.max_connections) {
+            refusing = false;
+            return;
+        }
+        if (!refusing) {
+            refusing = true;
+            try {
+                log.warn("refusing connections: " + std::to_string(config.max_connections) + " are open");
+            } catch (...) {
+            }
+        }
+        res->close(); // counted out again as it closes
+    }
+
     Reply body_too_large() const {
         return error_reply(413, "body_too_large",
                            "the request body is larger than " + std::to_string(config.max_body) + " bytes");
@@ -103,15 +208,23 @@ struct Server::State {
             expected = static_cast<std::size_t>(value);
         }
 
-        auto pending = std::make_shared<PendingRender>();
+        // Nothing is read while the replies to slow clients fill their cap.
+        if (responses_full()) {
+            send(res, overloaded("responses"), start, 0, true);
+            return;
+        }
+        auto pending = std::make_shared<PendingRender>(buffered_bodies);
         pending->start = start;
+        if (!pending->reservation.resize(expected, config.max_buffered_bodies)) {
+            send(res, overloaded("request bodies"), start, 0, true);
+            return;
+        }
         pending->body.reserve(expected);
         // The connection closed before the reply: drop the body now, rather
         // than when uWebSockets frees the handlers.
         res->onAborted([this, pending] {
             if (pending->done) return;
-            pending->done = true;
-            std::string().swap(pending->body);
+            drop(*pending);
             aborted(pending->start, pending->received);
         });
         res->onData([this, res, pending](std::string_view chunk, bool last) {
@@ -126,23 +239,48 @@ struct Server::State {
         // Counted as they arrive, so that chunked bodies are limited too.
         pending.received += chunk.size();
         if (pending.received > config.max_body) {
-            pending.done = true;
-            std::string().swap(pending.body);
+            drop(pending);
             send(res, body_too_large(), pending.start, pending.received, true);
             return;
         }
+        // A body without a Content-Length, or longer than it said, grows its
+        // reservation as it arrives: geometrically, unless only the exact
+        // size still fits.
+        if (pending.received > pending.reservation.amount()) {
+            const std::uint64_t doubled = std::min<std::uint64_t>(2 * pending.reservation.amount(), config.max_body);
+            const std::uint64_t cap = config.max_buffered_bodies;
+            if (!pending.reservation.resize(std::max<std::uint64_t>(pending.received, doubled), cap) &&
+                !pending.reservation.resize(pending.received, cap)) {
+                drop(pending);
+                send(res, overloaded("request bodies"), pending.start, pending.received, true);
+                return;
+            }
+            pending.body.reserve(static_cast<std::size_t>(pending.reservation.amount()));
+        }
         pending.body.append(chunk);
         if (!last) return;
+        Reply reply = responses_full() ? overloaded("responses")
+                                       : guarded([&] { return service.render(pending.body); });
+        drop(pending);
+        send(res, std::move(reply), pending.start, pending.received, false);
+    }
+
+    // Frees a request's body, which is answered or given up on.
+    static void drop(PendingRender &pending) {
         pending.done = true;
-        Reply reply = guarded([&] { return service.render(pending.body); });
         std::string().swap(pending.body);
-        send(res, reply, pending.start, pending.received, false);
+        pending.reservation.release();
     }
 
     Config config;
     Logger &log;
     TemplateCache cache;
     RenderService service;
+
+    std::size_t connections = 0;
+    bool refusing = false; // over the connection cap since the last warning
+    std::uint64_t buffered_bodies = 0;
+    std::uint64_t buffered_responses = 0;
 };
 
 Server::Server(const Config &config, Logger &log) : state_(std::make_unique<State>(config, log)) {}
@@ -152,6 +290,7 @@ Server::~Server() = default;
 bool Server::run(const std::function<void(int)> &on_listen) {
     State &state = *state_;
     uWS::App app;
+    app.filter([&state](auto *res, int change) { state.connection(res, change); });
     app.post("/render", [&state](auto *res, auto *req) { State::guard(res, [&] { state.render(res, req); }); });
     app.any("/render", [&state](auto *res, auto *) {
         State::guard(res, [&] {

@@ -18,6 +18,11 @@ namespace templater {
 // One request at a time per connection. A body over the limit is refused as
 // early as possible, by its Content-Length when it has one, and the connection
 // is closed.
+//
+// Connections over the cap are closed on accept. Request bodies being received
+// and replies that clients have not taken yet are counted against their caps,
+// from the moment they are held until they are freed, on every path; over
+// either cap, requests are answered 503 overloaded.
 class Server {
 public:
     // Opens the template cache in the configured directory. Throws

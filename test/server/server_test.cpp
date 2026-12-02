@@ -103,8 +103,11 @@ struct Response {
 // One client connection.
 class Client {
 public:
-    explicit Client(int port) {
+    // A `receive_buffer` other than 0 sets the socket's receive buffer, to
+    // make a slow client.
+    explicit Client(int port, int receive_buffer = 0) {
         fd_ = socket(AF_INET, SOCK_STREAM, 0);
+        if (receive_buffer != 0) setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &receive_buffer, sizeof receive_buffer);
         timeval timeout{5, 0};
         setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
         const int one = 1;
@@ -379,6 +382,162 @@ TEST(Server, DropsARequestAbortedWhileItsBodyArrives) {
         if (line.find(" INFO request status=0 error=aborted hash=- body=11 ") != std::string::npos) ++aborted;
     }
     EXPECT_EQ(aborted, 1u);
+}
+
+// Retries `attempt` for up to five seconds, until it returns true.
+template <typename Attempt> bool eventually(Attempt attempt) {
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!attempt()) {
+        if (std::chrono::steady_clock::now() > give_up) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
+std::size_t count_lines(const RunningServer &server, const std::string &text) {
+    return static_cast<std::size_t>(std::count_if(server.lines().begin(), server.lines().end(), [&](const std::string &line) {
+        return line.find(text) != std::string::npos;
+    }));
+}
+
+// A request body of exactly `size` bytes that renders "ok".
+std::string padded_body(std::size_t size) {
+    const std::string start = R"({"template": "ok", "pad": ")";
+    return start + std::string(size - start.size() - 2, 'x') + "\"}";
+}
+
+// The headers of a POST /render with a `length` byte body.
+std::string headers_for(std::size_t length) {
+    return "POST /render HTTP/1.1\r\nHost: x\r\nContent-Length: " + std::to_string(length) + "\r\n\r\n";
+}
+
+TEST(Server, ClosesConnectionsOverTheCap) {
+    templater::Config config;
+    config.max_connections = 2;
+    RunningServer server(config);
+    const std::string request = post("/render", R"({"template": "x"})");
+
+    auto first = std::make_unique<Client>(server.port());
+    Client second(server.port());
+    for (Client *client : {first.get(), &second}) {
+        ASSERT_TRUE(client->send(request));
+        ASSERT_TRUE(client->receive());
+    }
+    {
+        Client third(server.port());
+        ASSERT_TRUE(third.connected()); // accepted by the kernel, then closed
+        third.send(request);
+        EXPECT_FALSE(third.receive());
+    }
+
+    // The open connections still work, and closing one makes room.
+    ASSERT_TRUE(second.send(request));
+    EXPECT_TRUE(second.receive());
+    first.reset();
+    EXPECT_TRUE(eventually([&] {
+        Client client(server.port());
+        return client.send(request) && client.receive().has_value();
+    }));
+
+    server.stop();
+    EXPECT_GE(count_lines(server, " WARN refusing connections: 2 are open"), 1u);
+}
+
+TEST(Server, AnswersOverloadedWhenRequestBodiesFillTheirCap) {
+    templater::Config config;
+    config.max_body = 1000;
+    config.max_buffered_bodies = 1000;
+    RunningServer server(config);
+    const std::string body = padded_body(800);
+
+    // 800 bytes reserved by the Content-Length, before the body arrives.
+    Client slow(server.port());
+    ASSERT_TRUE(slow.send(headers_for(800) + body.substr(0, 100)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    {
+        Client client(server.port());
+        ASSERT_TRUE(client.send(headers_for(300)));
+        auto response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 503);
+        EXPECT_EQ(error_code(*response), "overloaded");
+        EXPECT_EQ(response->header("retry-after"), "1");
+        EXPECT_TRUE(client.closed());
+    }
+    {
+        // A chunked body is counted as it arrives: 150 bytes fit, 250 do not.
+        Client client(server.port());
+        ASSERT_TRUE(client.send(chunked({R"({"template": "ok", "pad": ")", std::string(150, 'x'), std::string(100, 'x'),
+                                         "\"}"})));
+        auto response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 503);
+        EXPECT_EQ(error_code(*response), "overloaded");
+        EXPECT_TRUE(client.closed());
+    }
+    // Smaller bodies still fit.
+    EXPECT_EQ(round_trip(server.port(), post("/render", padded_body(150))).body, "ok");
+
+    // Finishing the body frees its reservation.
+    ASSERT_TRUE(slow.send(body.substr(100)));
+    auto response = slow.receive();
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response->body, "ok");
+    EXPECT_EQ(round_trip(server.port(), post("/render", padded_body(300))).body, "ok");
+
+    // So does giving up on it.
+    {
+        Client quitter(server.port());
+        ASSERT_TRUE(quitter.send(headers_for(800) + body.substr(0, 100)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        EXPECT_EQ(round_trip(server.port(), post("/render", padded_body(300))).status, 503);
+    }
+    EXPECT_TRUE(eventually([&] { return round_trip(server.port(), post("/render", body)).status == 200; }));
+}
+
+TEST(Server, AnswersOverloadedWhileRepliesToSlowClientsFillTheirCap) {
+    templater::Config config;
+    config.max_buffered_responses = std::uint64_t{1} << 20;
+    config.render_timeout = std::chrono::seconds(10);
+    RunningServer server(config);
+    // About 9 MB of output: more than the kernel buffers hold, so that megabytes
+    // stay with the server.
+    const std::string request = post("/render", R"({"template": "{{#each n}}{{#each @root.n}}{{@root.s}}{{/each}}{{/each}}", )"
+                                                R"("format": "text", "data": {"s": ")" +
+                                                    std::string(900, 's') + R"(", "n": [)" + [] {
+                                                        std::string items;
+                                                        for (int i = 0; i < 100; ++i) items += (i ? ",0" : "0");
+                                                        return items;
+                                                    }() + "]}}");
+    const std::string small = post("/render", R"({"template": "ok"})");
+    auto overloaded = [&] {
+        Client client(server.port());
+        if (!client.send(small)) return false;
+        auto response = client.receive();
+        return response && response->status == 503 && error_code(*response) == "overloaded" &&
+               response->header("retry-after") == "1";
+    };
+    auto served = [&] { return round_trip(server.port(), small).body == "ok"; };
+
+    {
+        Client slow(server.port(), 4096);
+        ASSERT_TRUE(slow.send(request));
+        EXPECT_TRUE(eventually(overloaded));
+        // Read at last: the whole reply arrives, and the server takes requests again.
+        auto response = slow.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 200);
+        EXPECT_EQ(response->body, std::string(100 * 100 * 900, 's'));
+        EXPECT_TRUE(eventually(served));
+    }
+    {
+        // A slow client that gives up frees what it held too.
+        Client slow(server.port(), 4096);
+        ASSERT_TRUE(slow.send(request));
+        EXPECT_TRUE(eventually(overloaded));
+    }
+    EXPECT_TRUE(eventually(served));
 }
 
 TEST(Server, FailsWhenThePortIsTaken) {
