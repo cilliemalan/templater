@@ -47,9 +47,9 @@ Don't run long background tasks. Breaking changes are fine.
 
 ## 5. Docker image
 
-- [ ] Remove the `/cache` directory and `VOLUME /cache` from the `Dockerfile`.
-- [ ] `test/docker-test.sh`: run `--read-only` with no volume; it must still bind, render from the cache and exit 0 on SIGTERM.
-- [ ] `test/bench/compose.yaml`: remove the tmpfs for `/cache`.
+- [x] Remove the `/cache` directory and `VOLUME /cache` from the `Dockerfile`.
+- [x] `test/docker-test.sh`: run `--read-only` with no volume; it must still bind, render from the cache and exit 0 on SIGTERM.
+- [x] `test/bench/compose.yaml`: remove the tmpfs for `/cache`.
 
 ## 6. Remove the soak test
 

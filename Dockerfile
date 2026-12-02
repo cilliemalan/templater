@@ -5,7 +5,7 @@
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 -t templater .
 #
-# The final image holds the static binary, an empty /cache, and nothing else.
+# The final image holds the static binary and nothing else.
 
 FROM --platform=$BUILDPLATFORM debian:13-slim AS builder
 ARG TARGETARCH
@@ -47,13 +47,10 @@ RUN set -eu; \
         -DBUILD_TESTING=OFF; \
     cmake --build /build --target templater --parallel "$(nproc)"; \
     "$triplet-strip" -o /templater /build/templater; \
-    sh test/static-check.sh /templater; \
-    mkdir -m 0700 /cache
+    sh test/static-check.sh /templater
 
 FROM scratch
 COPY --from=builder /templater /templater
-COPY --from=builder --chown=65532:65532 /cache /cache
 USER 65532:65532
-VOLUME /cache
 EXPOSE 3000
 ENTRYPOINT ["/templater"]

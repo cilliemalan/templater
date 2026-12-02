@@ -13,7 +13,5 @@ services:
     image: templater:bench
     cpuset: "${TEMPLATER_BENCH_CPUSET:?set it to the CPUs for the replicas}"
     read_only: true
-    tmpfs:
-      - /cache:uid=65532,gid=65532,mode=0700,size=256m
     environment:
       TEMPLATER_LOG_REQUESTS: "false"
