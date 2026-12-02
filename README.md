@@ -254,10 +254,15 @@ the image does not have.
 - `test/shutdown-test.sh binary` checks that signals shut the binary down.
 - `configure-refuses-non-linux` checks that other platforms are refused.
 
-`test/docker-test.sh` is run by hand, since it needs Docker with Buildx. It
+`test/docker-test.sh` needs Docker with Buildx. It
 builds the image for amd64 and arm64, checks their sizes, then runs the
 native one read-only, as non-root, with a volume for `/cache`: it must bind,
 render from the cache, and exit 0 on SIGTERM.
+
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
+request: the `release`, `sanitize` and `fuzz` presets each build and run their
+`ctest` preset (with the static check for `release`), and a separate job runs
+`test/docker-test.sh`. Fuzzer crashes are kept as a build artifact.
 
 The `fuzz` preset builds libFuzzer targets for the parser, the renderer,
 `formatDate` and the request body scanner with clang, ASan and UBSan. `ctest --preset fuzz` runs each for
