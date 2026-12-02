@@ -78,6 +78,33 @@ No request failed. What follows from them:
   that are ready in batches. Size replicas for throughput, and keep the
   connections per replica few.
 
+## Replicas
+
+`test/bench/replicas-bench.sh` (release preset, and Docker with Compose)
+estimates what a machine of a few cores does. It builds the image, starts
+replicas with `test/bench/compose.yaml`, all confined to the same CPUs of this
+machine as pods share a node, each with its own cache in memory, and runs
+`build/load_bench` against them all from the CPUs that are left. Connection i
+goes to replica i modulo their number, as a load balancer that spreads
+connections would send it. The client connects to the containers' addresses
+on the bridge network, so Docker's port proxy takes no part.
+
+```sh
+test/bench/replicas-bench.sh --cores 4   # 4 physical cores, one thread each
+test/bench/replicas-bench.sh --vcpus 8   # 4 cores with both threads: a cloud machine of 8 vCPUs
+test/bench/replicas-bench.sh --cpuset 2,4,6,8 --replicas 8 -- 8 32
+```
+
+`--cores` and `--vcpus` take the fastest cores. There is one replica per CPU
+unless `--replicas` says otherwise, and the connection counts default to 1, 2,
+4 and 16 per replica. See `--help` for the rest.
+
+The script samples the frequency of the replicas' CPUs during the run and
+warns when it stays well below their maximum. Run it only where it does not:
+a laptop held back by its power or heat limits measures those limits, not the
+server. Use a desktop, a server or a cloud machine, and leave it idle
+otherwise. The client needs little: about 0.05 CPUs per replica.
+
 ## Soak
 
 `test/bench/soak.sh [build] [seconds] [workers]` (release preset; default two

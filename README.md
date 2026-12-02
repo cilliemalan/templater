@@ -115,7 +115,9 @@ it, and `test/engine/handlebars_test.cpp` lists where Templater differs, and
 why.
 
 `build/engine_bench` times the engine, and `test/bench/load-bench.sh` measures a
-running server's throughput and latency. See
+running server's throughput and latency. `test/bench/replicas-bench.sh` runs
+replicas in Docker containers confined to a few of the machine's CPUs, to
+estimate what a machine of 4 or 8 cores does. See
 [docs/benchmarks.md](docs/benchmarks.md) for the numbers.
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull

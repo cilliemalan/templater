@@ -1,5 +1,5 @@
 // A minimal blocking HTTP/1.1 client for the benchmarks and the soak test:
-// one keep-alive connection to the server on loopback, one request at a time.
+// one keep-alive connection to the server, one request at a time.
 #pragma once
 
 #include <arpa/inet.h>
@@ -60,16 +60,17 @@ struct Reply {
 // One keep-alive connection, with blocking I/O.
 class Connection {
 public:
-    // Connects, or leaves the connection failed: see `connected`.
-    explicit Connection(int port) {
+    // Connects to `host`, a numeric IPv4 address, or leaves the connection
+    // failed: see `connected`.
+    explicit Connection(int port, const char *host = "127.0.0.1") {
         fd_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         const int one = 1;
         setsockopt(fd_, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         sockaddr_in address{};
         address.sin_family = AF_INET;
         address.sin_port = htons(static_cast<std::uint16_t>(port));
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (connect(fd_, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
+        if (inet_pton(AF_INET, host, &address.sin_addr) != 1 ||
+            connect(fd_, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
             close(fd_);
             fd_ = -1;
         }
