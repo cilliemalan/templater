@@ -148,8 +148,7 @@ public:
 
     Http(const Config &config, Logger &log, std::optional<KeySet> keys)
         : config(config), log(log), keys(std::move(keys)),
-          cache(config.cache_directory, CacheLimits{config.cache_max_bytes, config.cache_max_entries},
-                [&log](const std::string &message) { log.warn("cache: " + message); }),
+          cache(CacheLimits{config.cache_max_bytes, config.cache_max_entries}),
           service(this->config, cache) {}
 
     // Sends a reply, closing the connection afterwards when `close` is set,

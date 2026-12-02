@@ -21,7 +21,6 @@ enum class AuthMode {
 struct Config {
     std::string address = "0.0.0.0"; // numeric only
     std::uint16_t port = 3000;        // 0 picks a free port
-    std::string cache_directory = "/cache";
 
     // TLS, when both are set: PEM files of the certificate chain (the
     // server's certificate first) and its unencrypted private key.
@@ -49,7 +48,7 @@ struct Config {
     std::uint64_t max_buffered_bodies = std::uint64_t{256} << 20;    // total
     std::uint64_t max_buffered_responses = std::uint64_t{256} << 20; // total
 
-    std::uint64_t cache_max_bytes = std::uint64_t{1} << 30;
+    std::uint64_t cache_max_bytes = std::uint64_t{256} << 20; // memory, as the cache counts it
     std::size_t cache_max_entries = 100000;
 
     std::chrono::milliseconds shutdown_grace{10000};
@@ -72,7 +71,6 @@ constexpr std::size_t kStackReserve = std::size_t{256} << 10;
 // read, and an unknown one is an error. Throws ConfigError.
 //
 //   TEMPLATER_LISTEN                  address:port, numeric; IPv6 as [::1]:3000
-//   TEMPLATER_CACHE_DIR               directory for the template cache
 //   TEMPLATER_TLS_CERT_FILE           PEM certificate chain; needs the key file
 //   TEMPLATER_TLS_KEY_FILE            PEM private key, unencrypted; needs the certificate file
 //   TEMPLATER_AUTH                    none (the default), key or client-cert; key and client-cert need TLS

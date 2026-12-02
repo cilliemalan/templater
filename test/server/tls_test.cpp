@@ -183,13 +183,11 @@ TEST(Tls, RefusesUnusableFilesAtStartup) {
     // Paths and file contents are never repeated.
     EXPECT_EQ(mismatch.find(dir), std::string::npos) << mismatch;
 
-    // The server refuses them too, before opening its cache.
+    // The server refuses them too.
     templater::Config config = files.config();
     config.tls_key_file = dir + "/other-key.pem";
-    config.cache_directory = dir + "/cache";
     templater::Logger log([](std::string_view) {}, [] { return std::chrono::system_clock::now(); });
     EXPECT_THROW(templater::Server(config, log), templater::TlsError);
-    EXPECT_FALSE(fs::exists(dir + "/cache"));
 }
 
 } // namespace

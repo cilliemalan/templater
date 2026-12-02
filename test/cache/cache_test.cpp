@@ -1,68 +1,49 @@
 #include "templater/cache.h"
 #include "templater/hash.h"
+#include "templater/template.h"
 
 #include <gtest/gtest.h>
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include <malloc.h>
 
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <memory>
+#include <chrono>
+#include <cstdint>
+#include <new>
+#include <random>
 #include <stdexcept>
 #include <string>
-#include <system_error>
-#include <vector>
+
+#if defined(__SANITIZE_ADDRESS__)
+#define TEMPLATER_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define TEMPLATER_ASAN 1
+#endif
+#endif
 
 namespace {
 
-namespace fs = std::filesystem;
 using templater::CacheLimits;
+using templater::Template;
 using templater::TemplateCache;
 using templater::template_hash;
 using templater::valid_template_hash;
 
-class TemplateCacheTest : public testing::Test {
-protected:
-    void SetUp() override {
-        std::string pattern = (fs::temp_directory_path() / "templater-cache-XXXXXX").string();
-        ASSERT_NE(::mkdtemp(pattern.data()), nullptr);
-        root_ = pattern;
-        dir_ = root_ / TemplateCache::kSubdirectory;
-    }
-    void TearDown() override {
-        cache_.reset();
-        std::error_code ignored;
-        fs::permissions(dir_, fs::perms::owner_all, ignored);
-        fs::remove_all(root_, ignored);
-    }
+Template parse(const std::string &source) {
+    Template parsed;
+    templater::TemplateError error;
+    if (!parsed.parse(source, error)) throw std::runtime_error("does not parse: " + error.message);
+    return parsed;
+}
 
-    TemplateCache &open(CacheLimits limits = {}) {
-        cache_.reset();
-        cache_ = std::make_unique<TemplateCache>(root_.string(), limits,
-                                                 [this](const std::string &m) { warnings_.push_back(m); });
-        return *cache_;
-    }
+std::uint64_t size_of(const std::string &source) { return TemplateCache::entry_size(parse(source)); }
 
-    void write_file(const fs::path &path, const std::string &content) { std::ofstream(path) << content; }
-
-    // Inserts `text` under its real hash and returns the hash.
-    std::string put(const std::string &text) {
-        const std::string hash = template_hash(text);
-        cache_->insert(hash, text);
-        return hash;
-    }
-
-    fs::path root_;
-    fs::path dir_;
-    std::unique_ptr<TemplateCache> cache_;
-    std::vector<std::string> warnings_;
-};
-
-const std::string kHashA(64, 'a');
+// Parses `source`, inserts it under its real hash and returns the hash.
+std::string put(TemplateCache &cache, const std::string &source) {
+    const std::string hash = template_hash(source);
+    cache.insert(hash, parse(source));
+    return hash;
+}
 
 TEST(ValidTemplateHash, AcceptsOnly64LowercaseHex) {
     EXPECT_TRUE(valid_template_hash(template_hash("x")));
@@ -74,218 +55,208 @@ TEST(ValidTemplateHash, AcceptsOnly64LowercaseHex) {
     EXPECT_FALSE(valid_template_hash(std::string(64, 'g')));
     EXPECT_FALSE(valid_template_hash(std::string(63, 'a') + "/"));
     EXPECT_FALSE(valid_template_hash(std::string(63, 'a') + '\0'));
-    EXPECT_FALSE(valid_template_hash("../" + std::string(61, 'a')));
 }
 
-TEST(DiskSize, RoundsUpTo4KiB) {
-    EXPECT_EQ(TemplateCache::disk_size(0), 4096u);
-    EXPECT_EQ(TemplateCache::disk_size(1), 4096u);
-    EXPECT_EQ(TemplateCache::disk_size(4096), 4096u);
-    EXPECT_EQ(TemplateCache::disk_size(4097), 8192u);
+TEST(TemplateCache, EntrySizeIsTheTemplatesMemoryAndAFixedOverhead) {
+    const Template parsed = parse("Hello {{name}}, {{#each items}}{{this}}{{/each}}");
+    EXPECT_EQ(TemplateCache::entry_size(parsed), parsed.memory_bytes() + TemplateCache::kEntryOverhead);
+    // At least the entry, its hash and a node of each container.
+    EXPECT_GT(TemplateCache::kEntryOverhead, 64u + sizeof(Template) + 4 * sizeof(void *));
+    EXPECT_LT(size_of("x"), size_of(std::string(10000, 'x')));
 }
 
-TEST_F(TemplateCacheTest, StoresAndReturnsTemplates) {
-    TemplateCache &cache = open();
-    EXPECT_TRUE(fs::is_directory(dir_));
-    EXPECT_FALSE(cache.lookup(kHashA));
+TEST(TemplateCache, StoresAndReturnsParsedTemplates) {
+    TemplateCache cache;
+    EXPECT_EQ(cache.lookup(template_hash("x")), nullptr);
     EXPECT_EQ(cache.stats().misses, 1u);
 
-    const std::string text("Hello {{name}}\0!", 16);
-    const std::string hash = put(text);
-    EXPECT_TRUE(fs::is_regular_file(dir_ / hash));
-    EXPECT_FALSE(fs::exists(dir_ / (hash + ".tmp")));
-    EXPECT_EQ(cache.lookup(hash), text);
+    const std::string source = "Hello {{name}}";
+    const std::string hash = template_hash(source);
+    const Template *stored = cache.insert(hash, parse(source));
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(stored->source(), source);
+    EXPECT_NE(stored->root(), nullptr);
+    EXPECT_EQ(cache.lookup(hash), stored);
     EXPECT_EQ(cache.stats().hits, 1u);
+    EXPECT_EQ(cache.stats().misses, 1u);
     EXPECT_EQ(cache.stats().entries, 1u);
-    EXPECT_EQ(cache.stats().bytes, 4096u);
+    EXPECT_EQ(cache.stats().bytes, size_of(source));
 
-    const std::string empty = put("");
-    EXPECT_EQ(cache.lookup(empty), "");
-    EXPECT_EQ(cache.stats().bytes, 8192u);
+    const std::string empty = put(cache, "");
+    ASSERT_NE(cache.lookup(empty), nullptr);
+    EXPECT_EQ(cache.lookup(empty)->source(), "");
+    EXPECT_EQ(cache.stats().bytes, size_of(source) + size_of(""));
+    EXPECT_EQ(cache.stats().hits, 3u);
 }
 
-TEST_F(TemplateCacheTest, InvalidHashesNeverTouchTheDisk) {
-    TemplateCache &cache = open();
-    write_file(root_ / "secret", "x");
-    EXPECT_FALSE(cache.lookup("../secret"));
-    EXPECT_FALSE(cache.lookup(std::string(64, 'A')));
-    EXPECT_THROW(cache.insert("../secret", "x"), std::invalid_argument);
-    EXPECT_THROW(cache.insert(std::string(64, 'A'), "x"), std::invalid_argument);
+TEST(TemplateCache, InvalidHashes) {
+    TemplateCache cache;
+    EXPECT_EQ(cache.lookup("../secret"), nullptr);
+    EXPECT_EQ(cache.lookup(std::string(64, 'A')), nullptr);
+    EXPECT_EQ(cache.stats().misses, 2u);
+    EXPECT_THROW(cache.insert("../secret", parse("x")), std::invalid_argument);
+    EXPECT_THROW(cache.insert(std::string(64, 'A'), parse("x")), std::invalid_argument);
     EXPECT_EQ(cache.stats().entries, 0u);
 }
 
-TEST_F(TemplateCacheTest, InsertingAgainOnlyRefreshesTheEntry) {
-    TemplateCache &cache = open();
-    cache.insert(kHashA, "first");
-    cache.insert(kHashA, "second");
-    EXPECT_EQ(cache.lookup(kHashA), "first");
-    EXPECT_EQ(cache.stats().entries, 1u);
+TEST(TemplateCache, InsertingAPresentHashOnlyRefreshesIt) {
+    TemplateCache cache({1 << 30, 2});
+    const std::string hash(64, 'a');
+    const Template *first = cache.insert(hash, parse("first"));
+    const std::string b = put(cache, "b"); // order b, a
+    Template second = parse("second");
+    EXPECT_EQ(cache.insert(hash, std::move(second)), first); // order a, b
+    EXPECT_EQ(second.source(), "second"); // not moved from
+    EXPECT_EQ(cache.lookup(hash)->source(), "first");
+    EXPECT_EQ(cache.stats().entries, 2u);
+    EXPECT_EQ(cache.stats().bytes, size_of("first") + size_of("b"));
+
+    put(cache, "c"); // evicts b, the least recently used
+    EXPECT_FALSE(cache.contains(b));
+    EXPECT_TRUE(cache.contains(hash));
 }
 
-TEST_F(TemplateCacheTest, EvictsLeastRecentlyUsedByEntryCount) {
-    TemplateCache &cache = open({1 << 30, 3});
-    const std::string a = put("a"), b = put("b"), c = put("c");
-    ASSERT_TRUE(cache.lookup(a)); // order now a, c, b
-    const std::string d = put("d");
+TEST(TemplateCache, EvictsLeastRecentlyUsedByEntryCount) {
+    TemplateCache cache({1 << 30, 3});
+    const std::string a = put(cache, "a"), b = put(cache, "b"), c = put(cache, "c");
+    ASSERT_NE(cache.lookup(a), nullptr); // order a, c, b
+    const std::string d = put(cache, "d");
     EXPECT_FALSE(cache.contains(b));
-    EXPECT_FALSE(fs::exists(dir_ / b));
     EXPECT_TRUE(cache.contains(a) && cache.contains(c) && cache.contains(d));
     EXPECT_EQ(cache.stats().evictions, 1u);
 
-    cache.insert(c, "c"); // refreshes: order c, d, a
-    put("e");
+    cache.insert(c, parse("c")); // refreshes: order c, d, a
+    put(cache, "e");
     EXPECT_FALSE(cache.contains(a));
     EXPECT_TRUE(cache.contains(c) && cache.contains(d));
     EXPECT_EQ(cache.stats().entries, 3u);
     EXPECT_EQ(cache.stats().evictions, 2u);
+    EXPECT_EQ(cache.stats().bytes, size_of("c") + size_of("d") + size_of("e"));
 }
 
-TEST_F(TemplateCacheTest, EvictsLeastRecentlyUsedByBytes) {
-    TemplateCache &cache = open({4 * 4096, 1000});
-    const std::string a = put(std::string(4096, 'a'));     // 1 block
-    const std::string b = put(std::string(4097, 'b'));     // 2 blocks
-    const std::string c = put(std::string(10, 'c'));       // 1 block
-    EXPECT_EQ(cache.stats().bytes, 4 * 4096u);
-    const std::string d = put(std::string(5000, 'd'));     // 2 blocks: evicts a, then b
-    EXPECT_FALSE(cache.contains(a));
-    EXPECT_FALSE(cache.contains(b));
-    EXPECT_TRUE(cache.contains(c) && cache.contains(d));
-    EXPECT_EQ(cache.stats().bytes, 3 * 4096u);
+TEST(TemplateCache, EvictsLeastRecentlyUsedByBytes) {
+    const std::string a(1000, 'a'), b(2000, 'b'), c(10, 'c'), d(2500, 'd');
+    // Room for a, b and c, but not d besides them, nor besides b and c.
+    const std::uint64_t max = size_of(a) + size_of(b) + size_of(c);
+    ASSERT_GT(size_of(d), size_of(a));
+    ASSERT_LE(size_of(c) + size_of(d), max);
+    TemplateCache cache({max, 1000});
+    const std::string ha = put(cache, a), hb = put(cache, b), hc = put(cache, c);
+    EXPECT_EQ(cache.stats().bytes, max);
+    EXPECT_EQ(cache.stats().evictions, 0u);
+
+    const std::string hd = put(cache, d); // evicts a, then b
+    EXPECT_FALSE(cache.contains(ha));
+    EXPECT_FALSE(cache.contains(hb));
+    EXPECT_TRUE(cache.contains(hc) && cache.contains(hd));
+    EXPECT_EQ(cache.stats().bytes, size_of(c) + size_of(d));
     EXPECT_EQ(cache.stats().evictions, 2u);
-
-    // Bigger than the whole cache: not stored, nothing evicted.
-    const std::string huge = put(std::string(4 * 4096 + 1, 'h'));
-    EXPECT_FALSE(cache.contains(huge));
-    EXPECT_FALSE(fs::exists(dir_ / huge));
-    EXPECT_TRUE(cache.contains(c) && cache.contains(d));
 }
 
-TEST_F(TemplateCacheTest, ALostFileIsAMiss) {
-    TemplateCache &cache = open();
-    const std::string missing = put("missing"), shorter = put("shorter"), longer = put("longer"),
-                      symlink = put("symlink");
-    fs::remove(dir_ / missing);
-    fs::resize_file(dir_ / shorter, 3);
-    write_file(dir_ / longer, "longer!");
-    fs::remove(dir_ / symlink);
-    write_file(root_ / "target", "symlink");
-    fs::create_symlink(root_ / "target", dir_ / symlink);
+TEST(TemplateCache, ATemplateBiggerThanTheCacheIsNotStored) {
+    const std::string small = "small", huge(5000, 'h');
+    TemplateCache cache({size_of(huge) - 1, 1000});
+    const std::string hs = put(cache, small);
+    Template parsed = parse(huge);
+    EXPECT_EQ(cache.insert(template_hash(huge), std::move(parsed)), nullptr);
+    EXPECT_EQ(parsed.source(), huge); // not moved from: it can still be rendered
+    EXPECT_FALSE(cache.contains(template_hash(huge)));
+    EXPECT_TRUE(cache.contains(hs)); // and nothing was evicted for it
+    EXPECT_EQ(cache.stats().evictions, 0u);
+    EXPECT_EQ(cache.stats().entries, 1u);
 
-    for (const std::string &hash : {missing, shorter, longer, symlink}) {
-        EXPECT_FALSE(cache.lookup(hash));
-        EXPECT_FALSE(cache.contains(hash));
-    }
-    EXPECT_EQ(cache.stats().entries, 0u);
+    // Exactly the whole cache fits, alone.
+    TemplateCache exact({size_of(huge), 1000});
+    put(exact, small);
+    EXPECT_NE(exact.insert(template_hash(huge), parse(huge)), nullptr);
+    EXPECT_EQ(exact.stats().entries, 1u);
+    EXPECT_EQ(exact.stats().bytes, size_of(huge));
+}
+
+TEST(TemplateCache, BytesReturnToZero) {
+    TemplateCache cache({size_of(std::string(3000, 'x')), 1000});
+    for (int i = 0; i < 50; ++i) put(cache, std::string(static_cast<std::size_t>(i * 50), 'x') + "{{a}}");
+    EXPECT_GT(cache.stats().evictions, 0u);
+    EXPECT_LE(cache.stats().bytes, size_of(std::string(3000, 'x')));
+    cache.clear();
     EXPECT_EQ(cache.stats().bytes, 0u);
-    EXPECT_EQ(cache.stats().misses, 4u);
-    EXPECT_TRUE(fs::exists(root_ / "target"));
-
-    // It can be supplied again.
-    put("missing");
-    EXPECT_EQ(cache.lookup(missing), "missing");
-}
-
-TEST_F(TemplateCacheTest, ANonRegularFileIsAMissWithoutBlocking) {
-    TemplateCache &cache = open();
-    const std::string hash = put("fifo");
-    fs::remove(dir_ / hash);
-    ASSERT_EQ(::mkfifo((dir_ / hash).c_str(), 0600), 0);
-    // Opening a FIFO for reading would wait for a writer.
-    EXPECT_FALSE(cache.lookup(hash));
-    EXPECT_FALSE(cache.contains(hash));
     EXPECT_EQ(cache.stats().entries, 0u);
+    EXPECT_EQ(cache.lookup(template_hash("{{a}}")), nullptr);
+
+    // Evicted one by one, to the last.
+    TemplateCache one({1 << 30, 1});
+    put(one, "a");
+    put(one, "b");
+    EXPECT_EQ(one.stats().evictions, 1u);
+    EXPECT_EQ(one.stats().bytes, size_of("b"));
+    one.clear();
+    EXPECT_EQ(one.stats().bytes, 0u);
 }
 
-TEST_F(TemplateCacheTest, InsertNeverWritesThroughALinkedTemporaryFile) {
-    TemplateCache &cache = open();
-    const std::string text = "linked";
-    const std::string hash = template_hash(text);
-    write_file(root_ / "foreign", "keep");
-    fs::create_hard_link(root_ / "foreign", dir_ / (hash + ".tmp"));
-    cache.insert(hash, text);
-    EXPECT_EQ(cache.lookup(hash), text);
-    std::ifstream foreign(root_ / "foreign");
-    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(foreign), {}), "keep");
-    EXPECT_TRUE(warnings_.empty());
+TEST(TemplateCache, ALookupPointerSurvivesOtherLookups) {
+    TemplateCache cache;
+    const std::string a = put(cache, "a{{x}}");
+    const Template *found = cache.lookup(a);
+    for (int i = 0; i < 10; ++i) put(cache, std::to_string(i));
+    for (int i = 0; i < 10; ++i) cache.lookup(template_hash(std::to_string(i)));
+    EXPECT_EQ(cache.lookup(a), found);
+    EXPECT_EQ(found->source(), "a{{x}}");
 }
 
-TEST_F(TemplateCacheTest, RestrictsTheSubdirectoryToItsOwner) {
-    fs::create_directories(dir_);
-    fs::permissions(dir_, fs::perms::all);
-    open();
-    EXPECT_EQ(fs::status(dir_).permissions(), fs::perms::owner_all);
+#ifndef TEMPLATER_ASAN
+std::int64_t heap_in_use() {
+    const struct mallinfo2 info = ::mallinfo2();
+    return static_cast<std::int64_t>(info.uordblks + info.hblkhd);
 }
 
-TEST_F(TemplateCacheTest, AFailedWriteIsOnlyAWarning) {
-    TemplateCache &cache = open();
-    fs::create_directory(dir_ / (kHashA + ".tmp")); // the temporary file cannot be created
-    EXPECT_NO_THROW(cache.insert(kHashA, "x"));
-    EXPECT_FALSE(cache.contains(kHashA));
-    ASSERT_FALSE(warnings_.empty());
-    EXPECT_NE(warnings_[0].find("cannot write"), std::string::npos);
+// Inserts templates of mixed sizes, many times the caps, for a few seconds.
+// The heap must stay within the byte cap plus a margin throughout, and return
+// close to where it started once the cache is emptied: memory that is freed
+// but kept by the allocator shows here, where LeakSanitizer sees nothing.
+TEST(TemplateCache, ChurnKeepsTheHeapWithinTheCap) {
+    constexpr std::uint64_t max_bytes = std::uint64_t{8} << 20;
+    // The cache does not count the allocator's own overhead of each block.
+    constexpr std::int64_t margin = std::int64_t{2} << 20;
 
-    fs::permissions(dir_, fs::perms::owner_read | fs::perms::owner_exec);
-    const std::string hash = template_hash("y");
-    warnings_.clear();
-    EXPECT_NO_THROW(cache.insert(hash, "y"));
-    EXPECT_FALSE(warnings_.empty());
-    EXPECT_FALSE(cache.contains(hash));
-    EXPECT_EQ(cache.stats().entries, 0u);
-}
-
-TEST_F(TemplateCacheTest, StartupWipesOnlyOurRegularFiles) {
-    fs::create_directories(dir_);
-    const std::string hash = template_hash("old");
-    write_file(dir_ / hash, "old");
-    write_file(dir_ / (kHashA + ".tmp"), "partial");
-    const std::vector<std::string> foreign = {
-        "notes.txt", std::string(64, 'A'), std::string(63, 'a'), kHashA + ".bak", kHashA + ".tmp.x",
+    std::mt19937 random(42);
+    // Mostly small templates, some large ones, all with tags.
+    const auto make_source = [&random](std::uint64_t serial) {
+        const std::size_t kind = random() % 10;
+        const std::size_t repeats = kind < 7 ? 1 + random() % 20 : kind < 9 ? 100 + random() % 400 : 2000 + random() % 4000;
+        std::string source = "#" + std::to_string(serial) + " ";
+        for (std::size_t i = 0; i < repeats; ++i) source += "Dear {{name}}, {{#if a}}{{b}}{{else}}text{{/if}} ";
+        return source;
     };
-    for (const std::string &name : foreign) {
-        write_file(dir_ / name, "keep");
+
+    const std::int64_t before = heap_in_use();
+    std::int64_t peak = 0;
+    {
+        TemplateCache cache({max_bytes, 2000});
+        const auto start = std::chrono::steady_clock::now();
+        std::uint64_t inserted = 0, inserted_bytes = 0;
+        while (std::chrono::steady_clock::now() - start < std::chrono::seconds(3)) {
+            for (int i = 0; i < 100; ++i) {
+                const std::string source = make_source(inserted);
+                Template parsed = parse(source);
+                inserted_bytes += TemplateCache::entry_size(parsed);
+                cache.insert(template_hash(source), std::move(parsed));
+                ++inserted;
+                if (i % 10 == 0) cache.lookup(template_hash(make_source(inserted / 2)));
+            }
+            ASSERT_LE(cache.stats().bytes, max_bytes);
+            const std::int64_t during = heap_in_use() - before;
+            peak = std::max(peak, during);
+            ASSERT_LE(during, static_cast<std::int64_t>(max_bytes) + margin)
+                << "after " << inserted << " templates, the cache counting " << cache.stats().bytes << " bytes";
+        }
+        EXPECT_GT(inserted_bytes, 10 * max_bytes) << "the churn was not many times the cap";
+        EXPECT_GT(cache.stats().evictions, 0u);
+        cache.clear();
+        EXPECT_LE(heap_in_use() - before, std::int64_t{256} << 10) << "after clearing";
     }
-    write_file(root_ / "outside", "keep");
-    const std::string linked(64, 'b'), directory(64, 'c');
-    fs::create_symlink(root_ / "outside", dir_ / linked);
-    fs::create_directory(dir_ / directory);
-    write_file(root_ / kHashA, "keep"); // beside the subdirectory, not in it
-
-    TemplateCache &cache = open();
-    EXPECT_FALSE(fs::exists(dir_ / hash));
-    EXPECT_FALSE(fs::exists(dir_ / (kHashA + ".tmp")));
-    EXPECT_FALSE(cache.lookup(hash));
-    for (const std::string &name : foreign) {
-        EXPECT_TRUE(fs::exists(dir_ / name)) << name;
-    }
-    EXPECT_TRUE(fs::is_symlink(dir_ / linked));
-    EXPECT_TRUE(fs::is_directory(dir_ / directory));
-    EXPECT_TRUE(fs::exists(root_ / "outside"));
-    EXPECT_TRUE(fs::exists(root_ / kHashA));
+    EXPECT_LE(heap_in_use() - before, std::int64_t{256} << 10) << "after destroying the cache";
+    EXPECT_GT(peak, static_cast<std::int64_t>(max_bytes) / 2) << "the cache never filled";
 }
-
-TEST_F(TemplateCacheTest, ASecondCacheOnTheSameDirectoryIsRefused) {
-    TemplateCache &cache = open();
-    const std::string hash = put("kept");
-    try {
-        TemplateCache second(root_.string(), {}, {});
-        FAIL() << "a second cache opened";
-    } catch (const std::system_error &e) {
-        EXPECT_NE(std::string(e.what()).find("another process"), std::string::npos) << e.what();
-    }
-    EXPECT_EQ(cache.lookup(hash), "kept"); // and it did not wipe
-
-    cache_.reset(); // releases the lock
-    EXPECT_NO_THROW(open());
-}
-
-TEST_F(TemplateCacheTest, ASymlinkedSubdirectoryIsRefused) {
-    fs::create_directory(root_ / "elsewhere");
-    fs::create_directory_symlink(root_ / "elsewhere", dir_);
-    EXPECT_THROW(open(), std::system_error);
-}
-
-TEST_F(TemplateCacheTest, AMissingDirectoryIsRefused) {
-    EXPECT_THROW(TemplateCache((root_ / "absent").string(), {}, {}), std::system_error);
-}
+#endif
 
 } // namespace

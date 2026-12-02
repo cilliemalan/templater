@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace templater {
 
@@ -52,6 +53,9 @@ public:
 
     // The first statement. Null for an empty template.
     const Statement *root() const;
+
+    // The source text. Empty for an empty template.
+    std::string_view source() const;
 
     // How many block parameters are ever in scope together.
     std::size_t slot_count() const;

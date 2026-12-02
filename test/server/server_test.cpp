@@ -1,4 +1,6 @@
 #include "harness.h"
+#include "templater/cache.h"
+#include "templater/template.h"
 
 #include "templater/signals.h"
 
@@ -167,10 +169,15 @@ TEST(Server, ReportsMetrics) {
     EXPECT_EQ(sample(text, "templater_render_duration_seconds_count"), 5) << text;
     EXPECT_EQ(sample(text, "templater_render_duration_seconds_bucket{le=\"+Inf\"}"), 5) << text;
     EXPECT_EQ(sample(text, "templater_cache_hits_total"), 2) << text;
-    EXPECT_EQ(sample(text, "templater_cache_misses_total"), 1) << text;
+    // A supplied template is looked up too.
+    EXPECT_EQ(sample(text, "templater_cache_misses_total"), 3) << text;
     EXPECT_EQ(sample(text, "templater_cache_evictions_total"), 0) << text;
     EXPECT_EQ(sample(text, "templater_cache_entries"), 1) << text;
-    EXPECT_EQ(sample(text, "templater_cache_bytes"), 4096) << text;
+    templater::Template parsed;
+    templater::TemplateError error;
+    ASSERT_TRUE(parsed.parse("Hi {{name}}", error));
+    EXPECT_EQ(sample(text, "templater_cache_bytes"), static_cast<long long>(templater::TemplateCache::entry_size(parsed)))
+        << text;
     EXPECT_EQ(sample(text, "templater_connections"), 1) << text;
     // No template content, data or hashes.
     for (const std::string &secret : {hash, std::string("Hi "), std::string("Ann")}) {
@@ -498,19 +505,11 @@ TEST(Server, AnswersRequestsWhoseBodiesArriveTooSlowly) {
 TEST(Server, FailsWhenThePortIsTaken) {
     RunningServer server;
     ASSERT_NE(server.port(), 0);
-    TempDirectory directory;
     templater::Logger log([](std::string_view) {}, [] { return std::chrono::system_clock::now(); });
-    templater::Server second(loopback(server.port(), directory.path()), log);
+    templater::Server second(loopback(server.port()), log);
     int bound = -1;
     EXPECT_FALSE(second.run([&bound](int port) { bound = port; }));
     EXPECT_EQ(bound, 0);
-}
-
-TEST(Server, RefusesACacheDirectoryInUse) {
-    TempDirectory directory;
-    templater::Logger log([](std::string_view) {}, [] { return std::chrono::system_clock::now(); });
-    templater::Server first(loopback(0, directory.path()), log);
-    EXPECT_THROW(templater::Server(loopback(0, directory.path()), log), std::system_error);
 }
 
 

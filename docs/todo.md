@@ -21,29 +21,29 @@ Don't run long background tasks. Breaking changes are fine.
 
 ## 2. Cache: in-memory LRU of templates
 
-- [ ] Rewrite `TemplateCache` to hold `Template`s in memory: an LRU list plus an index by hash. Remove the directory, lock, wipe, temporary files, `O_NOFOLLOW`, `disk_size` and `kBlockSize`.
-- [ ] An entry's size is `memory_bytes()` plus a fixed per-entry overhead for its hash, index slot and list node. `CacheLimits::max_bytes` and `CacheStats::bytes` count that.
-- [ ] `lookup(hash)` returns a `const Template *`, valid until the next `insert`, and makes it the most recently used. Document that lifetime.
-- [ ] `insert(hash, Template &&)` evicts by LRU on both caps. A hash already present only becomes the most recently used. A template bigger than the whole cache is not stored.
-- [ ] Drop the `Warn` callback if nothing uses it any more.
-- [ ] Link `cache` against `engine` in CMake.
-- [ ] Rewrite `test/cache/cache_test.cpp`: eviction order, both caps, the oversize template, re-inserting a present hash, hit and miss counts, bytes back to 0 after everything is evicted. Delete the tests for the lock, the wipe and foreign files.
-- [ ] Churn test, in place of the soak test: insert templates of mixed sizes, many times the caps, for a few seconds. Take glibc's `mallinfo2()` (`uordblks` plus `hblkhd`) before, during and after. The heap must stay within the byte cap plus a margin throughout, and return close to where it started once the cache is emptied. This catches memory that is freed but never returned to the OS, which LeakSanitizer does not. Skip it under ASan, whose allocator `mallinfo2()` does not measure.
+- [x] Rewrite `TemplateCache` to hold `Template`s in memory: an LRU list plus an index by hash. Remove the directory, lock, wipe, temporary files, `O_NOFOLLOW`, `disk_size` and `kBlockSize`.
+- [x] An entry's size is `memory_bytes()` plus a fixed per-entry overhead for its hash, index slot and list node. `CacheLimits::max_bytes` and `CacheStats::bytes` count that.
+- [x] `lookup(hash)` returns a `const Template *`, valid until the next `insert`, and makes it the most recently used. Document that lifetime.
+- [x] `insert(hash, Template &&)` evicts by LRU on both caps. A hash already present only becomes the most recently used. A template bigger than the whole cache is not stored.
+- [x] Drop the `Warn` callback if nothing uses it any more.
+- [x] Link `cache` against `engine` in CMake.
+- [x] Rewrite `test/cache/cache_test.cpp`: eviction order, both caps, the oversize template, re-inserting a present hash, hit and miss counts, bytes back to 0 after everything is evicted. Delete the tests for the lock, the wipe and foreign files.
+- [x] Churn test, in place of the soak test: insert templates of mixed sizes, many times the caps, for a few seconds. Take glibc's `mallinfo2()` (`uordblks` plus `hblkhd`) before, during and after. The heap must stay within the byte cap plus a margin throughout, and return close to where it started once the cache is emptied. This catches memory that is freed but never returned to the OS, which LeakSanitizer does not. Skip it under ASan, whose allocator `mallinfo2()` does not measure.
 
 ## 3. Render service
 
-- [ ] Hash path: on a hit, render the cached `Template` without parsing; on a miss, answer `404 template_not_cached` as now.
-- [ ] Supplied template: hash it, then look it up. On a hit, render the cached `Template` and skip the parse; on a miss, parse, insert it once it parses (whether or not it renders), and render it.
-- [ ] Both lookups count in `templater_cache_hits_total` and `templater_cache_misses_total`.
-- [ ] Make sure nothing inserts into the cache while a cached `Template` is being rendered.
-- [ ] Tests in `render_service_test.cpp`: hash miss, supply, hash hit; supplying a cached template hits; a template that parses but fails to render is cached; one that fails to parse is not.
+- [x] Hash path: on a hit, render the cached `Template` without parsing; on a miss, answer `404 template_not_cached` as now.
+- [x] Supplied template: hash it, then look it up. On a hit, render the cached `Template` and skip the parse; on a miss, parse, insert it once it parses (whether or not it renders), and render it.
+- [x] Both lookups count in `templater_cache_hits_total` and `templater_cache_misses_total`.
+- [x] Make sure nothing inserts into the cache while a cached `Template` is being rendered.
+- [x] Tests in `render_service_test.cpp`: hash miss, supply, hash hit; supplying a cached template hits; a template that parses but fails to render is cached; one that fails to parse is not.
 
 ## 4. Configuration, server and main
 
-- [ ] Remove `TEMPLATER_CACHE_DIR` and the cache directory from `config.h`, `config.cpp`, `server.cpp`, `main.cpp` and the test harness (`harness.h`, `tls_test.cpp`, `auth_test.cpp`, `shutdown-test.sh`, `load-bench.sh`).
-- [ ] Change the default `TEMPLATER_CACHE_MAX_SIZE` to 256 MiB. Keep `TEMPLATER_CACHE_MAX_ENTRIES` at 100,000.
-- [ ] `config_test.cpp`: `TEMPLATER_CACHE_DIR` is now rejected as unknown, and the new default.
-- [ ] `metrics.h`: `templater_cache_bytes` now means bytes in memory; update its help text.
+- [x] Remove `TEMPLATER_CACHE_DIR` and the cache directory from `config.h`, `config.cpp`, `server.cpp`, `main.cpp` and the test harness (`harness.h`, `tls_test.cpp`, `auth_test.cpp`, `shutdown-test.sh`, `load-bench.sh`).
+- [x] Change the default `TEMPLATER_CACHE_MAX_SIZE` to 256 MiB. Keep `TEMPLATER_CACHE_MAX_ENTRIES` at 100,000.
+- [x] `config_test.cpp`: `TEMPLATER_CACHE_DIR` is now rejected as unknown, and the new default.
+- [x] `metrics.h`: `templater_cache_bytes` now means bytes in memory; update its help text.
 
 ## 5. Docker image
 
@@ -53,8 +53,8 @@ Don't run long background tasks. Breaking changes are fine.
 
 ## 6. Remove the soak test
 
-- [ ] Delete `test/bench/soak.cpp` and `test/bench/soak.sh`, and the `soak` target in `test/CMakeLists.txt`.
-- [ ] Delete the soak section of `docs/benchmarks.md`, and every other mention of it.
+- [x] Delete `test/bench/soak.cpp` and `test/bench/soak.sh`, and the `soak` target in `test/CMakeLists.txt`.
+- [x] Delete the soak section of `docs/benchmarks.md`, and every other mention of it.
 
 ## 7. Measure
 

@@ -56,9 +56,6 @@ target_link_libraries(engine_bench PRIVATE templater_engine templater_warnings)
 add_executable(load_bench bench/load_bench.cpp)
 target_link_libraries(load_bench PRIVATE templater_warnings Threads::Threads)
 
-add_executable(soak bench/soak.cpp)
-target_link_libraries(soak PRIVATE templater_warnings Threads::Threads)
-
 if(TEMPLATER_FUZZ)
     add_subdirectory(fuzz)
 endif()

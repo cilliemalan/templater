@@ -1,4 +1,4 @@
-// A minimal blocking HTTP/1.1 client for the benchmarks and the soak test:
+// A minimal blocking HTTP/1.1 client for the benchmarks:
 // one keep-alive connection to the server, one request at a time.
 #pragma once
 

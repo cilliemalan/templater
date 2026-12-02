@@ -37,7 +37,6 @@ TEST(Config, Defaults) {
     const Config config = load({"PATH=/bin", "HOME=/"});
     EXPECT_EQ(config.address, "0.0.0.0");
     EXPECT_EQ(config.port, 3000);
-    EXPECT_EQ(config.cache_directory, "/cache");
     EXPECT_EQ(config.max_template, 1u << 20);
     EXPECT_EQ(config.max_data, 100u << 10);
     EXPECT_EQ(config.max_body, 8u << 20);
@@ -50,7 +49,7 @@ TEST(Config, Defaults) {
     EXPECT_EQ(config.max_connections, 1024u);
     EXPECT_EQ(config.max_buffered_bodies, 256u << 20);
     EXPECT_EQ(config.max_buffered_responses, 256u << 20);
-    EXPECT_EQ(config.cache_max_bytes, 1u << 30);
+    EXPECT_EQ(config.cache_max_bytes, 256u << 20);
     EXPECT_EQ(config.cache_max_entries, 100000u);
     EXPECT_EQ(config.shutdown_grace, 10s);
     EXPECT_TRUE(config.log_requests);
@@ -62,7 +61,6 @@ TEST(Config, Defaults) {
 TEST(Config, ReadsEverySetting) {
     const Config config = load({
         "TEMPLATER_LISTEN=127.0.0.1:8080",
-        "TEMPLATER_CACHE_DIR=/var/cache/templater",
         "TEMPLATER_MAX_TEMPLATE_SIZE=2MiB",
         "TEMPLATER_MAX_DATA_SIZE=1000",
         "TEMPLATER_MAX_BODY_SIZE=16MiB",
@@ -87,7 +85,6 @@ TEST(Config, ReadsEverySetting) {
     EXPECT_EQ(config.tls_key_file, "/etc/templater/key.pem");
     EXPECT_EQ(config.address, "127.0.0.1");
     EXPECT_EQ(config.port, 8080);
-    EXPECT_EQ(config.cache_directory, "/var/cache/templater");
     EXPECT_EQ(config.max_template, 2u << 20);
     EXPECT_EQ(config.max_data, 1000u);
     EXPECT_EQ(config.max_body, 16u << 20);
@@ -135,7 +132,7 @@ TEST(Config, RejectsInvalidValuesNamingTheVariable) {
              "TEMPLATER_RENDER_TIMEOUT=100000s", "TEMPLATER_RECEIVE_TIMEOUT=0s", "TEMPLATER_SHUTDOWN_GRACE=10", "TEMPLATER_MAX_NESTING=0",
              "TEMPLATER_MAX_JSON_NESTING=100001", "TEMPLATER_MAX_CONNECTIONS=0", "TEMPLATER_CACHE_MAX_ENTRIES=0",
              "TEMPLATER_CACHE_MAX_SIZE=0B", "TEMPLATER_LOG_REQUESTS=yes", "TEMPLATER_LOG_REQUESTS=TRUE",
-             "TEMPLATER_LOG_REQUESTS", "TEMPLATER_CACHE_DIR=", "TEMPLATER_TLS_CERT_FILE=", "TEMPLATER_TLS_KEY_FILE=",
+             "TEMPLATER_LOG_REQUESTS", "TEMPLATER_TLS_CERT_FILE=", "TEMPLATER_TLS_KEY_FILE=",
              "TEMPLATER_AUTH=", "TEMPLATER_AUTH=Key", "TEMPLATER_AUTH=client_cert", "TEMPLATER_AUTH=mtls",
              "TEMPLATER_KEYS_FILE=", "TEMPLATER_TLS_CLIENT_CA_FILE=",
          }) {
@@ -151,6 +148,8 @@ TEST(Config, RejectsUnknownSettings) {
     EXPECT_EQ(failure({"TEMPLATER_MAX_STEP=5"}), "unknown setting TEMPLATER_MAX_STEP");
     EXPECT_EQ(failure({"TEMPLATER_=5"}), "unknown setting TEMPLATER_");
     EXPECT_EQ(failure({"TEMPLATER_listen=0.0.0.0:1"}), "unknown setting TEMPLATER_listen");
+    // The cache is in memory: there is no directory to set.
+    EXPECT_EQ(failure({"TEMPLATER_CACHE_DIR=/cache"}), "unknown setting TEMPLATER_CACHE_DIR");
     // Other variables are not ours.
     EXPECT_EQ(failure({"TEMPLATERX=1", "XTEMPLATER_LISTEN=1", "templater_listen=1"}), "");
 }

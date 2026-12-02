@@ -1035,6 +1035,8 @@ bool Template::parse(std::string source, TemplateError &error, std::size_t max_n
 
 const Statement *Template::root() const { return storage_ ? storage_->root : nullptr; }
 
+std::string_view Template::source() const { return storage_ ? std::string_view(storage_->source) : std::string_view(); }
+
 std::size_t Template::slot_count() const { return storage_ ? storage_->slot_count : 0; }
 
 std::size_t Template::memory_bytes() const {

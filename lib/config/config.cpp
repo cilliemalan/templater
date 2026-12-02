@@ -136,7 +136,6 @@ const std::vector<Setting> &settings() {
     constexpr std::uint64_t kConnectionsMax = std::uint64_t{1} << 24;
     static const std::vector<Setting> all = {
         {"LISTEN", "a numeric address and port, such as 0.0.0.0:3000 or [::]:3000", parse_listen},
-        {"CACHE_DIR", "a directory", path(&Config::cache_directory)},
         {"TLS_CERT_FILE", "a file", path(&Config::tls_cert_file)},
         {"TLS_KEY_FILE", "a file", path(&Config::tls_key_file)},
         {"AUTH", "none, key or client-cert",

@@ -52,11 +52,10 @@ private:
     fs::path path_;
 };
 
-inline templater::Config loopback(int port, const std::string &cache_directory) {
+inline templater::Config loopback(int port) {
     templater::Config config;
     config.address = "127.0.0.1";
     config.port = static_cast<std::uint16_t>(port);
-    config.cache_directory = cache_directory;
     return config;
 }
 
@@ -68,7 +67,6 @@ public:
                [] { return std::chrono::system_clock::now(); }) {
         config.address = "127.0.0.1";
         config.port = 0;
-        config.cache_directory = directory_.path();
         server_ = std::make_unique<templater::Server>(config, log_);
         std::promise<int> bound;
         auto future = bound.get_future();
@@ -105,7 +103,6 @@ public:
     const std::vector<std::string> &lines() const { return lines_; }
 
 private:
-    TempDirectory directory_;
     std::vector<std::string> lines_;
     templater::Logger log_;
     std::unique_ptr<templater::Server> server_;

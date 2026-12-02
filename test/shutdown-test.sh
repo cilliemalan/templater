@@ -11,7 +11,7 @@ fail() { echo "FAIL: $*" >&2; cat "$work/log" >&2; exit 1; }
 # Starts the server, and sets $pid and $port.
 start() {
     : >"$work/log"
-    TEMPLATER_LISTEN=127.0.0.1:0 TEMPLATER_CACHE_DIR="$work" "$bin" >"$work/log" &
+    TEMPLATER_LISTEN=127.0.0.1:0 "$bin" >"$work/log" &
     pid=$!
     for _ in $(seq 100); do
         port=$(sed -n 's/.* listening on 127\.0\.0\.1:\([0-9]*\).*/\1/p' "$work/log")

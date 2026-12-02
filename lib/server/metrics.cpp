@@ -96,7 +96,7 @@ std::string Metrics::text(const CacheStats &cache, const ServerGauges &server) c
     sample(out, "templater_cache_misses_total", cache.misses);
     metric(out, "templater_cache_evictions_total", "counter", "Templates evicted from the cache to stay within its limits.");
     sample(out, "templater_cache_evictions_total", cache.evictions);
-    metric(out, "templater_cache_bytes", "gauge", "Bytes the cached templates take on disk, each rounded up to 4 KiB.");
+    metric(out, "templater_cache_bytes", "gauge", "Bytes of memory the cached templates hold, as counted against the cache size limit.");
     sample(out, "templater_cache_bytes", cache.bytes);
     metric(out, "templater_cache_entries", "gauge", "Templates in the cache.");
     sample(out, "templater_cache_entries", cache.entries);

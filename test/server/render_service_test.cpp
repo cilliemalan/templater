@@ -2,13 +2,12 @@
 
 #include "templater/cache.h"
 #include "templater/hash.h"
+#include "templater/template.h"
 
 #include <gtest/gtest.h>
 
-#include <stdlib.h>
 
 #include <chrono>
-#include <filesystem>
 #include <new>
 #include <stdexcept>
 #include <memory>
@@ -17,11 +16,11 @@
 
 namespace {
 
-namespace fs = std::filesystem;
 
 using templater::Config;
 using templater::RenderService;
 using templater::Reply;
+using templater::Template;
 using templater::TemplateCache;
 using templater::template_hash;
 
@@ -34,24 +33,11 @@ Reply render_ok() {
 
 class RenderServiceTest : public testing::Test {
 protected:
-    void SetUp() override {
-        std::string pattern = (fs::temp_directory_path() / "templater-service-XXXXXX").string();
-        ASSERT_NE(::mkdtemp(pattern.data()), nullptr);
-        root_ = pattern;
-        open();
-    }
-    void TearDown() override {
-        service_.reset();
-        cache_.reset();
-        std::error_code ignored;
-        fs::remove_all(root_, ignored);
-    }
+    void SetUp() override { open(); }
 
-    void open() {
+    void open(templater::CacheLimits limits = {}) {
         service_.reset();
-        cache_.reset();
-        cache_ = std::make_unique<TemplateCache>(root_.string(), templater::CacheLimits{},
-                                                 [this](const std::string &m) { warnings_.push_back(m); });
+        cache_ = std::make_unique<TemplateCache>(limits);
         service_ = std::make_unique<RenderService>(config_, *cache_);
     }
 
@@ -64,11 +50,9 @@ protected:
         EXPECT_EQ(reply.body.rfind("{\"error\":\"" + code + "\",\"message\":\"", 0), 0u) << reply.body;
     }
 
-    fs::path root_;
     Config config_;
     std::unique_ptr<TemplateCache> cache_;
     std::unique_ptr<RenderService> service_;
-    std::vector<std::string> warnings_;
 };
 
 TEST_F(RenderServiceTest, RendersASuppliedTemplateAndCachesIt) {
@@ -88,6 +72,51 @@ TEST_F(RenderServiceTest, RendersASuppliedTemplateAndCachesIt) {
     EXPECT_EQ(again.body, "Hi Bo<<i>>");
     EXPECT_EQ(again.content_type, "text/plain; charset=utf-8");
     EXPECT_EQ(again.hash, reply.hash);
+}
+
+TEST_F(RenderServiceTest, HashMissSupplyThenHashHit) {
+    const std::string source = "{{#each this}}[{{this}}]{{/each}}";
+    const std::string hash = template_hash(source);
+    const std::string by_hash = R"({"hash": ")" + hash + R"(", "data": [1, 2]})";
+    expect_error(render(by_hash), 404, "template_not_cached");
+    EXPECT_EQ(cache_->stats().misses, 1u);
+
+    const Reply supplied = render(R"({"template": "{{#each this}}[{{this}}]{{/each}}", "data": [3]})");
+    EXPECT_EQ(supplied.body, "[3]");
+    EXPECT_EQ(cache_->stats().misses, 2u); // looked up before it was parsed
+    EXPECT_EQ(cache_->stats().entries, 1u);
+
+    const Reply hit = render(by_hash);
+    EXPECT_EQ(hit.status, 200) << hit.body;
+    EXPECT_EQ(hit.body, "[1][2]");
+    EXPECT_EQ(hit.hash, hash);
+    EXPECT_EQ(hit.template_bytes, source.size());
+    EXPECT_EQ(cache_->stats().hits, 1u);
+    EXPECT_EQ(cache_->stats().misses, 2u);
+}
+
+TEST_F(RenderServiceTest, SupplyingACachedTemplateHitsTheCache) {
+    const std::string body = R"({"template": "Hi {{name}}", "data": {"name": "Ann"}})";
+    EXPECT_EQ(render(body).body, "Hi Ann");
+    EXPECT_EQ(cache_->stats().hits, 0u);
+    const Template *cached = cache_->lookup(template_hash("Hi {{name}}"));
+    ASSERT_NE(cached, nullptr);
+
+    const Reply again = render(R"({"template": "Hi {{name}}", "data": {"name": "Bo"}})");
+    EXPECT_EQ(again.body, "Hi Bo");
+    EXPECT_EQ(again.template_bytes, 11u);
+    EXPECT_EQ(cache_->stats().hits, 2u);
+    EXPECT_EQ(cache_->stats().entries, 1u);
+    // The same template: it was not parsed and inserted again.
+    EXPECT_EQ(cache_->lookup(template_hash("Hi {{name}}")), cached);
+}
+
+TEST_F(RenderServiceTest, ATemplateTooBigForTheCacheStillRenders) {
+    open({1, 100});
+    const Reply reply = render(R"({"template": "Hi {{name}}", "data": {"name": "Ann"}})");
+    EXPECT_EQ(reply.status, 200) << reply.body;
+    EXPECT_EQ(reply.body, "Hi Ann");
+    EXPECT_EQ(cache_->stats().entries, 0u);
 }
 
 TEST_F(RenderServiceTest, HashesTheDecodedTemplateNeverTheClients) {
@@ -195,7 +224,7 @@ TEST_F(RenderServiceTest, TheDeadlineCoversParsing) {
     EXPECT_NE(reply.body.find("parsing took longer"), std::string::npos) << reply.body;
     EXPECT_EQ(reply.hash, template_hash(source));
     // It did not parse, so it is not cached.
-    EXPECT_FALSE(cache_->lookup(template_hash(source)));
+    EXPECT_FALSE(cache_->contains(template_hash(source)));
 }
 
 TEST_F(RenderServiceTest, GuardedFailsOnlyTheRequest) {

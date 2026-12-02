@@ -137,7 +137,6 @@ TEST(Auth, ServerRefusesToStartWithUnusableAuthFiles) {
     templater::Config keyed = files.config();
     keyed.auth = templater::AuthMode::key;
     keyed.keys_file = directory.path() + "/keys";
-    keyed.cache_directory = directory.path() + "/cache";
     write_file(keyed.keys_file, "\n");
     EXPECT_THROW(templater::Server(keyed, log), AuthError);
     keyed.keys_file = directory.path() + "/missing";
@@ -146,17 +145,13 @@ TEST(Auth, ServerRefusesToStartWithUnusableAuthFiles) {
     templater::Config certified = files.config();
     certified.auth = templater::AuthMode::client_cert;
     certified.client_ca_file = directory.path() + "/missing.pem";
-    certified.cache_directory = directory.path() + "/cache";
     EXPECT_THROW(templater::Server(certified, log), AuthError);
-    // Before the cache is opened.
-    EXPECT_FALSE(fs::exists(directory.path() + "/cache"));
 
     // Never in the clear, even when the config is made by hand.
     write_file(directory.path() + "/keys", kKey1);
     templater::Config plain;
     plain.auth = templater::AuthMode::key;
     plain.keys_file = directory.path() + "/keys";
-    plain.cache_directory = directory.path() + "/cache";
     EXPECT_EQ(refusal([&] { templater::Server(plain, log); }), "authentication needs TLS");
     plain.auth = templater::AuthMode::client_cert;
     plain.keys_file.clear();

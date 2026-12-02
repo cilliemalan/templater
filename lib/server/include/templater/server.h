@@ -38,12 +38,10 @@ namespace templater {
 class Server {
 public:
     // Loads the keys file or checks the client CA file, as the auth mode
-    // needs, checks the TLS certificate and key when TLS is configured, and
-    // opens the template cache in the configured directory. Throws AuthError
-    // when the keys or CA cannot be used, or when auth is configured without
-    // TLS; TlsError when the certificate or key cannot be used; and
-    // std::system_error when the cache cannot be opened, as when another
-    // process holds it.
+    // needs, and checks the TLS certificate and key when TLS is configured.
+    // Throws AuthError when the keys or CA cannot be used, or when auth is
+    // configured without TLS; and TlsError when the certificate or key cannot
+    // be used. The template cache, in memory, starts empty.
     Server(const Config &config, Logger &log);
     ~Server();
 
