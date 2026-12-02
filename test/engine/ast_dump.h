@@ -31,6 +31,7 @@ inline std::string expression(const templater::Expression *node) {
         case Path::Root::first: out = "@first" + (path.depth != 0 ? levels() : ""); break;
         case Path::Root::last: out = "@last" + (path.depth != 0 ? levels() : ""); break;
         case Path::Root::block_param: out = "$" + std::to_string(path.slot); break;
+        case Path::Root::variable: out = "@var" + std::to_string(path.slot); break;
         }
         for (const Segment *s = path.segments; s != nullptr; s = s->next) (out += "/") += s->name;
         return out;

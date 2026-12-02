@@ -55,6 +55,7 @@ struct Path : Expression {
         first,
         last,
         block_param, // the block parameter in slot `slot`
+        variable,    // the variable that the render supplies in slot `slot`
     };
 
     Root root = Root::context;

@@ -392,4 +392,86 @@ TEST_F(RenderServiceTest, ErrorMessagesAreValidJson) {
     EXPECT_EQ(reply.body, "{\"error\":\"code\",\"message\":\"a \\\"quote\\\"\\n\xEF\xBF\xBD\",\"line\":3,\"column\":4}");
 }
 
+TEST_F(RenderServiceTest, Variables) {
+    config_.variables = {"unsubscribe", "sender"};
+    open();
+    Reply reply = render(R"({"template": "{{@unsubscribe}} {{@sender.name}} {{name}}", )"
+                         R"("variables": {"unsubscribe": "u", "sender": {"name": "S"}}, "data": {"name": "N"}})");
+    EXPECT_EQ(reply.status, 200) << reply.body;
+    EXPECT_EQ(reply.body, "u S N");
+
+    // One left out is missing.
+    reply = service_->render(R"({"template": "[{{@sender}}]", "variables": {"unsubscribe": 1}})", true);
+    EXPECT_EQ(reply.body, R"({"output":"[]","problems":[{"code":"missing_value","name":"sender"}]})");
+    reply = render(R"({"template": "[{{@sender}}]"})");
+    EXPECT_EQ(reply.body, "[]");
+
+    // The data can never supply one.
+    reply = render(R"({"template": "[{{@sender}}]", "data": {"sender": "d", "@sender": "d"}})");
+    EXPECT_EQ(reply.body, "[]");
+
+    // Any value, and duplicates as in JavaScript.
+    reply = render(R"({"template": "{{@sender}}", "variables": {"sender": [1, true, null], "sender": 2.5}})");
+    EXPECT_EQ(reply.body, "2.5");
+
+    // Names that are not permitted do not parse.
+    reply = render(R"({"template": "{{@other}}"})");
+    expect_error(reply, 422, "template_invalid");
+    EXPECT_NE(reply.body.find("\"reason\":\"unknown_variable\""), std::string::npos) << reply.body;
+}
+
+TEST_F(RenderServiceTest, VariablesMustBeAnObjectOfPermittedNames) {
+    config_.variables = {"a"};
+    open();
+    expect_error(render(R"({"template": "", "variables": {"b": 1}})"), 400, "invalid_request");
+    expect_error(render(R"({"template": "", "variables": {"a": 1, "index": 1}})"), 400, "invalid_request");
+    expect_error(render(R"({"template": "", "variables": {"@a": 1}})"), 400, "invalid_request");
+    for (const std::string value : {"[]", "\"a\"", "1", "null", "true"}) {
+        expect_error(render(R"({"template": "", "variables": )" + value + "}"), 400, "invalid_request");
+    }
+    EXPECT_EQ(render(R"({"template": "x", "variables": {}})").status, 200);
+    // None permitted: any member is an error.
+    config_.variables.clear();
+    open();
+    expect_error(render(R"({"template": "", "variables": {"a": 1}})"), 400, "invalid_request");
+    EXPECT_EQ(render(R"({"template": "x", "variables": {}})").body, "x");
+}
+
+TEST_F(RenderServiceTest, VariablesCountTowardsTheDataLimit) {
+    config_.variables = {"a"};
+    config_.max_data = 20;
+    open();
+    // 12 bytes of data and 8 of variables, then one more.
+    EXPECT_EQ(render(R"({"template": "{{x}}{{@a}}", "data": {"x":"1234"}, "variables": {"a":12}})").body, "123412");
+    expect_error(render(R"({"template": "{{x}}{{@a}}", "data": {"x":"12345"}, "variables": {"a":12}})"), 413,
+                 "data_too_large");
+    expect_error(render(R"({"template": "", "variables": {"a": "12345678901234"}})"), 413, "data_too_large");
+}
+
+TEST_F(RenderServiceTest, ACachedTemplateRendersWithOtherVariables) {
+    config_.variables = {"a"};
+    open();
+    const std::string source = "[{{@a}}]";
+    Reply reply = render(R"({"template": ")" + source + R"(", "variables": {"a": "<one>"}})");
+    EXPECT_EQ(reply.body, "[&lt;one&gt;]");
+    ASSERT_TRUE(cache_->contains(reply.hash));
+    const std::string hash = reply.hash;
+    reply = render(R"({"hash": ")" + hash + R"(", "variables": {"a": "two"}})");
+    EXPECT_EQ(reply.body, "[two]");
+    reply = render(R"({"hash": ")" + hash + R"("})");
+    EXPECT_EQ(reply.body, "[]");
+    reply = render(R"({"template": ")" + source + R"(", "variables": {"a": 3}})");
+    EXPECT_EQ(reply.body, "[3]");
+}
+
+TEST_F(RenderServiceTest, ValidationIgnoresTheVariables) {
+    config_.variables = {"a"};
+    config_.max_data = 5;
+    open();
+    EXPECT_EQ(render(R"({"template": "{{@a}}", "validate": true, "variables": {"zz": "123456789"}})").status, 204);
+    const Reply reply = render(R"({"template": "{{@b}}", "validate": true})");
+    expect_error(reply, 422, "template_invalid");
+    EXPECT_NE(reply.body.find("unknown_variable"), std::string::npos);
+}
+
 } // namespace

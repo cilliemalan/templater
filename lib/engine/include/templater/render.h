@@ -65,9 +65,11 @@ struct RenderError {
 // Renders a template. On failure, returns false, sets `error` and leaves
 // `output` unchanged. `output` is otherwise replaced. When `problems` is not
 // null, it is replaced with the distinct problems found, in the order found;
-// conditions may test missing values without a problem.
+// conditions may test missing values without a problem. `variables` are the
+// values of the @ variables that the template was parsed to permit, by slot;
+// one that is missing, or past the end, is missing. Null when there are none.
 bool render(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
             const RenderLimits &limits, std::string &output, RenderError &error,
-            std::vector<Problem> *problems = nullptr);
+            std::vector<Problem> *problems = nullptr, const std::vector<Value> *variables = nullptr);
 
 } // namespace templater

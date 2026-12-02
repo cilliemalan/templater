@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -127,6 +128,44 @@ std::function<bool(std::string_view, Config &)> path(std::string Config::*field)
     };
 }
 
+bool is_identifier(std::string_view name) {
+    if (name.empty() || (name[0] >= '0' && name[0] <= '9')) return false;
+    for (const char c : name) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
+    }
+    // Words the template language reads as something other than a name.
+    for (const std::string_view word : {"this", "true", "false", "null", "undefined", "else"}) {
+        if (name == word) return false;
+    }
+    return true;
+}
+
+// Names separated by commas, each an identifier that is not built in, with
+// spaces around them ignored. Empty for none. Duplicates count once.
+bool parse_variables(std::string_view text, Config &config) {
+    std::vector<std::string> names;
+    if (text.find_first_not_of(' ') == std::string_view::npos) {
+        config.variables = std::move(names);
+        return true;
+    }
+    while (true) {
+        const std::size_t comma = text.find(',');
+        std::string_view name = text.substr(0, comma);
+        const std::size_t begin = name.find_first_not_of(' ');
+        name = begin == std::string_view::npos ? std::string_view()
+                                               : name.substr(begin, name.find_last_not_of(' ') - begin + 1);
+        if (!is_identifier(name)) return false;
+        for (const std::string_view builtin : {"index", "key", "first", "last", "root"}) {
+            if (name == builtin) return false;
+        }
+        if (std::find(names.begin(), names.end(), name) == names.end()) names.emplace_back(name);
+        if (comma == std::string_view::npos) break;
+        text = text.substr(comma + 1);
+    }
+    config.variables = std::move(names);
+    return true;
+}
+
 const std::vector<Setting> &settings() {
     constexpr std::uint64_t kSizeMax = std::numeric_limits<std::size_t>::max();
     constexpr std::uint64_t kHuge = std::uint64_t{1} << 50;
@@ -165,6 +204,10 @@ const std::vector<Setting> &settings() {
         {"CACHE_MAX_ENTRIES", "a count", count(&Config::cache_max_entries, std::min(kSizeMax, kHuge))},
         {"SHUTDOWN_GRACE", "a duration such as 0s, 500ms or 10s, up to a day",
          duration(&Config::shutdown_grace, true)},
+        {"VARIABLES",
+         "names separated by commas, each a letter or _ followed by letters, digits and _, and none of index, key, "
+         "first, last, root, this, true, false, null, undefined and else",
+         parse_variables},
         {"LOG_REQUESTS", "true or false",
          [](std::string_view text, Config &config) {
              if (text != "true" && text != "false") return false;

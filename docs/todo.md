@@ -57,14 +57,14 @@ Breaking changes are fine, but a request without the new members renders exactly
 
 ## 4. Client-supplied `@` variables
 
-- [ ] `TEMPLATER_VARIABLES`: a comma-separated list of permitted names, none by default. A name that is not an
+- [x] `TEMPLATER_VARIABLES`: a comma-separated list of permitted names, none by default. A name that is not an
   identifier, or that is built in (`index`, `key`, `first`, `last`, `root`), stops startup.
-- [ ] Parsing accepts `@name` and `@name.path` for permitted names, and still rejects any other (`unknown_variable`).
-- [ ] Request member `variables`: an object whose members are permitted names, each any JSON value. Any other member
+- [x] Parsing accepts `@name` and `@name.path` for permitted names, and still rejects any other (`unknown_variable`).
+- [x] Request member `variables`: an object whose members are permitted names, each any JSON value. Any other member
   is `400 invalid_request`. A permitted variable the request leaves out is missing.
-- [ ] The data can never supply or replace a variable. Variables count towards `TEMPLATER_MAX_DATA_SIZE` together
+- [x] The data can never supply or replace a variable. Variables count towards `TEMPLATER_MAX_DATA_SIZE` together
   with the data.
-- [ ] Tests, including the cache: a template cached under one set of variables renders with another.
+- [x] Tests, including the cache: a template cached under one set of variables renders with another.
 
 ## 5. Release
 

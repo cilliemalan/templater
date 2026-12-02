@@ -237,4 +237,19 @@ TEST(Config, FormatsEndpoints) {
     EXPECT_EQ(templater::endpoint("::1", 80), "[::1]:80");
 }
 
+TEST(Config, Variables) {
+    EXPECT_TRUE(load({}).variables.empty());
+    EXPECT_TRUE(load({"TEMPLATER_VARIABLES="}).variables.empty());
+    EXPECT_TRUE(load({"TEMPLATER_VARIABLES=  "}).variables.empty());
+    EXPECT_EQ(load({"TEMPLATER_VARIABLES=unsubscribe"}).variables, std::vector<std::string>{"unsubscribe"});
+    EXPECT_EQ(load({"TEMPLATER_VARIABLES=a, _b2 ,Cc,a"}).variables, (std::vector<std::string>{"a", "_b2", "Cc"}));
+    for (const std::string value : {"a,", ",a", "a,,b", "2a", "a-b", "a.b", "@a", "a b", "é", "index", "key",
+                                    "first", "last", "root", "this", "true", "false", "null", "undefined", "else",
+                                    "a,root"}) {
+        const std::string message = failure({"TEMPLATER_VARIABLES=" + value});
+        EXPECT_EQ(message.rfind("invalid TEMPLATER_VARIABLES: expected names separated by commas", 0), 0u)
+            << value << ": " << message;
+    }
+}
+
 } // namespace

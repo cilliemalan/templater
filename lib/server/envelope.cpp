@@ -201,6 +201,7 @@ private:
         if (decoded == "dialect") return &envelope_.dialect;
         if (decoded == "validate") return &envelope_.validate;
         if (decoded == "data") return &envelope_.data;
+        if (decoded == "variables") return &envelope_.variables;
         return nullptr;
     }
 

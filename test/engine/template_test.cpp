@@ -540,4 +540,29 @@ TEST(Template, SurvivesTruncation) {
     for (std::size_t from = 0; from <= source.size(); ++from) parsed(source.substr(from));
 }
 
+// The AST of a template parsed to permit the variables `a` and `b`, or the error
+// and its reason.
+std::string with_variables(std::string source) {
+    Template result;
+    TemplateError error;
+    if (result.parse(std::move(source), error, Template::default_max_nesting,
+                     std::chrono::steady_clock::time_point::max(), {"a", "b"})) {
+        return ast_dump::statements(result.root());
+    }
+    return error.message + (error.reason == TemplateError::Reason::unknown_variable ? " (unknown_variable)" : "");
+}
+
+TEST(Template, PermittedVariables) {
+    EXPECT_NE(with_variables("{{@a}}").find("@var0"), std::string::npos) << with_variables("{{@a}}");
+    EXPECT_NE(with_variables("{{@b.c.d}}").find("@var1/c/d"), std::string::npos) << with_variables("{{@b.c.d}}");
+    EXPECT_NE(with_variables("{{#if @a}}{{lookup @b 'x'}}{{/if}}").find("@var1"), std::string::npos);
+    EXPECT_NE(with_variables("{{@index}}{{@root.x}}").find("@index"), std::string::npos);
+    EXPECT_EQ(with_variables("{{@c}}"), "unknown variable \"@c\" (unknown_variable)");
+    EXPECT_EQ(with_variables("{{@A}}"), "unknown variable \"@A\" (unknown_variable)");
+    // Without them, as before.
+    EXPECT_EQ(reason_of("{{@a}}"), "unknown_variable");
+    // Not data: a plain name is still a path in the context.
+    EXPECT_EQ(with_variables("{{a}}"), parsed("{{a}}"));
+}
+
 } // namespace

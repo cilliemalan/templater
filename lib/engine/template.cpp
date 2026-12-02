@@ -121,8 +121,8 @@ struct Token {
 class Parser {
 public:
     Parser(std::string_view source, std::pmr::memory_resource &memory, std::size_t max_nesting,
-           std::chrono::steady_clock::time_point deadline)
-        : source_(source), memory_(memory), max_nesting_(max_nesting), deadline_(deadline) {}
+           std::chrono::steady_clock::time_point deadline, const std::vector<std::string> &variables)
+        : source_(source), memory_(memory), max_nesting_(max_nesting), deadline_(deadline), variables_(variables) {}
 
     const Statement *parse() {
         const Statement *root = nullptr;
@@ -723,7 +723,7 @@ private:
         return node;
     }
 
-    static void data_variable(Path &node) {
+    void data_variable(Path &node) const {
         if (node.segments == nullptr) fail(node.offset, "expected a name after @");
         const std::string_view name = node.segments->name;
         if (name == "root") {
@@ -736,6 +736,10 @@ private:
             node.root = Path::Root::first;
         } else if (name == "last") {
             node.root = Path::Root::last;
+        } else if (const auto found = std::find(variables_.begin(), variables_.end(), name);
+                   found != variables_.end()) {
+            node.root = Path::Root::variable;
+            node.slot = static_cast<std::uint32_t>(found - variables_.begin());
         } else {
             fail(node.offset, "unknown variable " + quoted("@" + std::string(name.substr(0, 60))),
                  Reason::unknown_variable);
@@ -951,6 +955,7 @@ private:
     std::pmr::memory_resource &memory_;
     const std::size_t max_nesting_;
     const std::chrono::steady_clock::time_point deadline_;
+    const std::vector<std::string> &variables_; // the permitted @ names, by slot
     // How many texts and tags to read between looks at the clock.
     static constexpr std::size_t deadline_interval = 256;
 
@@ -1022,7 +1027,7 @@ Template::Template(Template &&) noexcept = default;
 Template &Template::operator=(Template &&) noexcept = default;
 
 bool Template::parse(std::string source, TemplateError &error, std::size_t max_nesting,
-                     std::chrono::steady_clock::time_point deadline) {
+                     std::chrono::steady_clock::time_point deadline, const std::vector<std::string> &variables) {
     auto storage = std::make_unique<Storage>();
     storage->source = std::move(source);
     const std::string_view text = storage->source;
@@ -1030,7 +1035,7 @@ bool Template::parse(std::string source, TemplateError &error, std::size_t max_n
         if (text.size() > UINT32_MAX) fail(0, "template is too large");
         const std::size_t invalid = utf8::find_invalid(text);
         if (invalid != std::string_view::npos) fail(invalid, "template is not valid UTF-8");
-        Parser parser(text, storage->memory, max_nesting, deadline);
+        Parser parser(text, storage->memory, max_nesting, deadline, variables);
         storage->root = parser.parse();
         storage->slot_count = parser.slot_count();
     } catch (const Failure &failure) {

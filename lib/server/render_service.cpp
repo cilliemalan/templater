@@ -7,6 +7,7 @@
 #include "templater/render.h"
 #include "templater/template.h"
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <new>
@@ -220,12 +221,22 @@ Reply RenderService::render(std::string_view body, bool json) {
             return error_reply(400, "invalid_request", "\"validate\" must be true or false");
         }
     }
-    // Validation ignores the data altogether.
-    if (validate) envelope.data.reset();
+    // Validation ignores the data and the variables altogether.
+    if (validate) {
+        envelope.data.reset();
+        envelope.variables.reset();
+    }
 
-    if (envelope.data && envelope.data->size() > config_.max_data) {
+    // The variables are data too, and share its limit.
+    const std::size_t data_size =
+        (envelope.data ? envelope.data->size() : 0) + (envelope.variables ? envelope.variables->size() : 0);
+    if (data_size > config_.max_data) {
         return error_reply(413, "data_too_large",
-                           "\"data\" is larger than " + std::to_string(config_.max_data) + " bytes");
+                           std::string(envelope.variables ? "\"data\" and \"variables\" are" : "\"data\" is") +
+                               " larger than " + std::to_string(config_.max_data) + " bytes");
+    }
+    if (envelope.variables && envelope.variables->front() != '{') {
+        return error_reply(400, "invalid_request", "\"variables\" must be an object");
     }
 
     // The template: from the cache, or as sent. A cached template is never
@@ -280,6 +291,30 @@ Reply RenderService::render(std::string_view body, bool json) {
         }
     }
 
+    // By slot, as the template refers to them. One left out is missing.
+    Data variable_data;
+    std::vector<Value> variables;
+    if (envelope.variables) {
+        DataError data_error;
+        if (!variable_data.parse(*envelope.variables, data_error)) {
+            const auto offset = static_cast<std::size_t>(envelope.variables->data() - body.data()) + data_error.offset;
+            return fail(
+                error_reply(400, "invalid_request", at_offset("\"variables\": " + data_error.message, offset)));
+        }
+        variables.resize(config_.variables.size());
+        const Value &members = variable_data.root();
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            const Member &member = members.members()[i];
+            const auto found = std::find(config_.variables.begin(), config_.variables.end(), member.key);
+            if (found == config_.variables.end()) {
+                return fail(error_reply(400, "invalid_request",
+                                        "\"variables\" has a member that is not a permitted variable: " +
+                                            encode_json_string(member.key.substr(0, 60))));
+            }
+            variables[static_cast<std::size_t>(found - config_.variables.begin())] = member.value;
+        }
+    }
+
     // One deadline for parsing and rendering together.
     const auto deadline = start + config_.render_timeout;
     Template parsed;
@@ -287,7 +322,7 @@ Reply RenderService::render(std::string_view body, bool json) {
         // It may be cached: hold no more memory than it needs.
         source.shrink_to_fit();
         TemplateError template_error;
-        if (!parsed.parse(std::move(source), template_error, config_.max_nesting, deadline)) {
+        if (!parsed.parse(std::move(source), template_error, config_.max_nesting, deadline, config_.variables)) {
             if (template_error.kind == TemplateError::Kind::deadline) {
                 return fail(error_reply(422, "render_timeout", template_error.message,
                                         ErrorPosition{template_error.position.line, template_error.position.column}));
@@ -320,7 +355,7 @@ Reply RenderService::render(std::string_view body, bool json) {
     RenderError render_error;
     std::vector<Problem> problems;
     if (!templater::render(*cached, data.root(), format, dialect, limits, reply.body, render_error,
-                           json ? &problems : nullptr)) {
+                           json ? &problems : nullptr, &variables)) {
         return fail(error_reply(422, render_error_code(render_error.kind), render_error.message,
                                 ErrorPosition{render_error.position.line, render_error.position.column}));
     }

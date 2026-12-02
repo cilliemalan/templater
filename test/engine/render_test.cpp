@@ -745,4 +745,68 @@ TEST(Problems, NotWantedNotFound) {
     EXPECT_EQ(rendered("{{zz}}{{o}}", R"({"o":{}})"), "");
 }
 
+// A render with the variables `a` and `b` permitted, and their values as the
+// members of `variables`; the output, then " |" and the problems.
+std::string with_variables(std::string_view source, std::string_view variables, std::string_view json = "{}") {
+    const std::vector<std::string> names{"a", "b"};
+    Template parsed;
+    TemplateError template_error;
+    if (!parsed.parse(std::string(source), template_error, Template::default_max_nesting,
+                      std::chrono::steady_clock::time_point::max(), names)) {
+        return "PARSE " + template_error.message;
+    }
+    Data data, supplied;
+    DataError data_error;
+    if (!data.parse(json, data_error) || !supplied.parse(variables, data_error)) return "DATA " + data_error.message;
+    std::vector<templater::Value> values(names.size());
+    for (std::size_t slot = 0; slot < names.size(); ++slot) values[slot] = supplied.root().find(names[slot]);
+    std::string output;
+    RenderError error;
+    std::vector<Problem> found;
+    if (!templater::render(parsed, data.root(), OutputFormat::html, Dialect::handlebars, {}, output, error, &found,
+                           &values)) {
+        return "ERROR " + error.message;
+    }
+    std::string result = output + " |";
+    for (const Problem &problem : found) {
+        result += problem.code == Problem::Code::missing_value ? " missing_value " : " object_output ";
+        result += problem.name;
+    }
+    return result;
+}
+
+TEST(Variables, RenderAsSupplied) {
+    EXPECT_EQ(with_variables("{{@a}} {{@b.c}}", R"({"a":"<x>","b":{"c":[1,2]}})"), "&lt;x&gt; 1,2 |");
+    EXPECT_EQ(with_variables("{{#if @a}}y{{else}}n{{/if}}{{#each @b}}{{this}}{{/each}}", R"({"a":0,"b":[3,4]})"),
+              "n34 |");
+    EXPECT_EQ(with_variables("{{lookup @b 'k'}}{{length @a}}{{equals @a 'xy'}}", R"({"a":"xy","b":{"k":"v"}})"),
+              "v2true |");
+}
+
+TEST(Variables, AreTheSameInEveryContext) {
+    const std::string source = "{{#each l}}{{#with this}}{{@a}}{{@../a}}{{/with}}{{/each}}{{#with o}}{{@a}}{{/with}}";
+    EXPECT_EQ(with_variables(source, R"({"a":"v"})", R"({"l":[{"x":1}],"o":{"y":2}})"), "vvv |");
+}
+
+TEST(Variables, ALeftOutVariableIsMissing) {
+    EXPECT_EQ(with_variables("[{{@a}}][{{@b.c}}]{{#if @a}}x{{/if}}", R"({"b":{}})"),
+              "[][] | missing_value a missing_value c");
+    // With none supplied at all, as well.
+    Template parsed;
+    TemplateError template_error;
+    ASSERT_TRUE(parsed.parse("[{{@a}}]", template_error, Template::default_max_nesting,
+                             std::chrono::steady_clock::time_point::max(), {"a"}));
+    std::string output;
+    RenderError error;
+    ASSERT_TRUE(templater::render(parsed, templater::Value(), OutputFormat::html, Dialect::handlebars, {}, output,
+                                  error));
+    EXPECT_EQ(output, "[]");
+}
+
+TEST(Variables, TheDataCannotSupplyThem) {
+    EXPECT_EQ(with_variables("[{{@a}}][{{a}}][{{@root.a}}]", "{}", R"({"a":"data"})"),
+              "[][data][data] | missing_value a");
+    EXPECT_EQ(with_variables("[{{@a}}]", R"({"a":"var"})", R"({"a":"data","@a":"data"})"), "[var] |");
+}
+
 } // namespace

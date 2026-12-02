@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace templater {
 
@@ -51,6 +52,9 @@ struct Config {
     std::uint64_t cache_max_bytes = std::uint64_t{256} << 20; // memory, as the cache counts it
     std::size_t cache_max_entries = 100000;
 
+    // The names of the @ variables that a request may supply, without the @.
+    std::vector<std::string> variables;
+
     std::chrono::milliseconds shutdown_grace{10000};
     bool log_requests = true;
 };
@@ -91,6 +95,7 @@ constexpr std::size_t kStackReserve = std::size_t{256} << 10;
 //   TEMPLATER_CACHE_MAX_SIZE          size
 //   TEMPLATER_CACHE_MAX_ENTRIES       count
 //   TEMPLATER_SHUTDOWN_GRACE          duration, may be 0
+//   TEMPLATER_VARIABLES               names of @ variables, separated by commas; none by default
 //   TEMPLATER_LOG_REQUESTS            true or false
 //
 // A count is a positive decimal integer. A size is a count, optionally followed

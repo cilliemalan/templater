@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace templater {
 
@@ -57,9 +58,13 @@ public:
     // be nested up to `max_nesting` deep, counted together. On failure, returns
     // false, sets `error` and leaves this template unchanged. The size is
     // limited only to 4 GiB. Parsing takes time linear in the size, and
-    // `deadline` is a backstop, checked now and then.
+    // `deadline` is a backstop, checked now and then. `variables` are the names
+    // of the @ variables that a render may supply besides the built-in ones:
+    // `@name` refers to the variable at that index. Any other @ name is
+    // invalid.
     bool parse(std::string source, TemplateError &error, std::size_t max_nesting = default_max_nesting,
-               std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
+               std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max(),
+               const std::vector<std::string> &variables = {});
 
     // The first statement. Null for an empty template.
     const Statement *root() const;

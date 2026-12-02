@@ -29,8 +29,8 @@ Value count_of(std::size_t count) { return Value::number(static_cast<double>(cou
 class Interpreter {
 public:
     Interpreter(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
-                const RenderLimits &limits, std::vector<Problem> *problems)
-        : limits_(limits), problems_(problems), html_(format == OutputFormat::html), sendgrid_(dialect == Dialect::sendgrid),
+                const RenderLimits &limits, std::vector<Problem> *problems, const std::vector<Value> *variables)
+        : limits_(limits), problems_(problems), variables_(variables), html_(format == OutputFormat::html), sendgrid_(dialect == Dialect::sendgrid),
           dialect_(dialect), data_(data), this_(data), depths_{data},
           slots_(source.slot_count()) {}
 
@@ -329,6 +329,10 @@ private:
             return node.depth < depths_.size() ? depths_[depths_.size() - 1 - node.depth] : Value();
         case Path::Root::block_param: return slots_[node.slot];
         case Path::Root::data: return node.depth <= loops_.size() ? data_ : Value();
+        // Every frame has the same ones, as in Handlebars, so `../` makes no
+        // difference.
+        case Path::Root::variable:
+            return variables_ != nullptr && node.slot < variables_->size() ? (*variables_)[node.slot] : Value();
         default: break;
         }
         if (node.depth >= loops_.size()) return {};
@@ -491,6 +495,7 @@ private:
 
     const RenderLimits &limits_;
     std::vector<Problem> *const problems_; // null when not wanted
+    const std::vector<Value> *const variables_; // by slot; may be null
     // The name of what was evaluated last, for problems: valid until the
     // statement it is in is done.
     std::string_view culprit_;
@@ -518,10 +523,11 @@ private:
 } // namespace
 
 bool render(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
-            const RenderLimits &limits, std::string &output, RenderError &error, std::vector<Problem> *problems) {
+            const RenderLimits &limits, std::string &output, RenderError &error, std::vector<Problem> *problems,
+            const std::vector<Value> *variables) {
     try {
         std::vector<Problem> found;
-        output = Interpreter(source, data, format, dialect, limits, problems ? &found : nullptr).run(source.root());
+        output = Interpreter(source, data, format, dialect, limits, problems ? &found : nullptr, variables).run(source.root());
         if (problems != nullptr) *problems = std::move(found);
         return true;
     } catch (const Failure &failure) {
