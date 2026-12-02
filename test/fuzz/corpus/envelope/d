@@ -1,0 +1,1 @@
+{"template": "{{@v}}", "dialect": "sendgrid", "validate": true, "variables": {"v": {"a": [1]}}, "data": {}}

@@ -35,6 +35,9 @@ helpers. Supported:
 - The helpers `equals`, `notEquals`, `greaterThan`, `lessThan`, `and`, `or`,
   `length`, `insert` (a default for missing values), `formatDate` and
   `lookup`, including as subexpressions.
+- `@` variables the request supplies, for names the server permits.
+- A `sendgrid` dialect, chosen per request, that behaves as SendGrid's
+  dynamic templates do where they differ from handlebars.js.
 
 Not supported: partials, decorators, raw blocks, `log` and custom helpers. A
 template that uses any of them is rejected with an error giving the line and
@@ -139,6 +142,16 @@ and optionally:
   nothing.
 - `data`: any JSON value, `{}` by default. Fields a template uses but the data
   lacks are blank. At most `TEMPLATER_MAX_DATA_SIZE` bytes as sent.
+- `dialect`: `handlebars` (the default) renders as handlebars.js does;
+  `sendgrid` as SendGrid's dynamic templates do (see
+  [Dialects](#dialects)). The template is parsed and cached the same way in
+  both, so one cached in one dialect serves the other.
+- `variables`: an object of [`@` variables](#variables) for the template,
+  each any JSON value. Its members must be names listed in
+  `TEMPLATER_VARIABLES`. Together with `data`, at most
+  `TEMPLATER_MAX_DATA_SIZE` bytes as sent.
+- `validate`: `true` parses (and caches) the template without rendering it,
+  ignoring `data` and `variables`. `false` by default.
 
 Other members are ignored, but must still be valid JSON. Arrays and objects
 may nest `TEMPLATER_MAX_JSON_NESTING` deep, the request body itself counting as
@@ -158,15 +171,46 @@ client's. A template is cached once it parses, even if rendering it then
 fails. The cache is in memory and starts empty.
 
 Success is `200` with the output as `text/html; charset=utf-8` or
-`text/plain; charset=utf-8`, and a `Template-Hash` header. Errors are JSON:
+`text/plain; charset=utf-8`, and a `Template-Hash` header. A validation that
+succeeds is `204` with `Template-Hash` and no body.
+
+When the request's `Accept` header accepts `application/json` (and not with
+`q=0`), a successful render is instead JSON, with the problems found in it:
 
 ```json
-{"error": "template_invalid", "message": "...", "line": 1, "column": 9}
+{"output": "Hello !", "problems": [{"code": "missing_value", "name": "name"}]}
+```
+
+A problem is never an error; what to do about it is the client's choice:
+
+| `code` | When |
+|---|---|
+| `missing_value` | An expression that is output resolves to nothing: a missing field, or a variable the request left out. Conditions (`if`, `unless`, `each`, `with`, sections, the boolean helpers) may test missing values, and `insert` may fall back on its default, without a problem |
+| `object_output` | An expression that is output resolves to an object, which prints blank. An array prints its items and is no problem |
+
+`name` is the last name of the expression's path (`zz` for `{{o.zz}}`, the key
+for `lookup`). Problems are listed in the order found, once for each code and
+name, and at most 100 of them. The output limit counts the output alone, not
+the JSON around it.
+
+Errors are JSON:
+
+```json
+{"error": "template_invalid", "message": "...", "reason": "syntax", "line": 1, "column": 9}
 ```
 
 with `line` and `column` (counting from 1, columns in code points) only for
-errors in a template. A `Template-Hash` header is sent whenever the hash is
-known.
+errors in a template. `template_invalid` also has a `reason`:
+
+| `reason` | |
+|---|---|
+| `syntax` | The template is not well formed, or a helper has the wrong arguments |
+| `unknown_helper` | A helper that does not exist |
+| `unknown_variable` | An `@` variable that is neither built in nor in `TEMPLATER_VARIABLES` |
+| `unsupported` | Partials, decorators, raw blocks or `log` |
+| `too_deep` | Nested deeper than `TEMPLATER_MAX_NESTING` |
+
+A `Template-Hash` header is sent whenever the hash is known.
 
 | Status | `error` | When |
 |---|---|---|
@@ -289,6 +333,7 @@ variable, or an invalid value, stops startup with an error naming it.
 | `TEMPLATER_CACHE_MAX_ENTRIES` | `100000` | Templates in the cache |
 | `TEMPLATER_SHUTDOWN_GRACE` | `10s` | May be `0s` |
 | `TEMPLATER_LOG_REQUESTS` | `true` | `true` or `false` |
+| `TEMPLATER_VARIABLES` | none | Comma-separated names of the [`@` variables](#variables) requests may supply. Each an identifier, and not a built-in (`index`, `key`, `first`, `last`, `root`) |
 
 Counts are positive decimal integers. Sizes are counts, optionally followed by
 `B`, `KiB`, `MiB` or `GiB`. Durations are counts followed by `ms` or `s`.
@@ -443,8 +488,10 @@ The data is any JSON value. Inside a template:
   field, blank unless the data has it.
 - `this` (or `.`) is the current context, `../` goes up one block, and
   `@root` is the data itself.
+- `@name` and `@name.path` read a [variable](#variables) the request
+  supplied, for names the server permits.
 - Arrays and strings have `.length`. A string's length counts Unicode code
-  points.
+  points (UTF-16 code units in the [`sendgrid` dialect](#dialects)).
 - Literals: `'string'` or `"string"`, numbers, `true`, `false`, `null`,
   `undefined`.
 - Subexpressions: `(helper args...)` as an argument.
@@ -455,7 +502,8 @@ their items joined by commas, nested arrays flattened. `null`, missing
 fields and objects print blank, objects inside arrays too.
 
 `false`, `0`, `""`, `null`, missing and `[]` are falsy. Everything else,
-`{}` included, is truthy, in every block and helper.
+`{}` included, is truthy, in every block and helper. The
+[`sendgrid` dialect](#dialects) makes `{}` falsy too.
 
 ### Blocks
 
@@ -483,7 +531,8 @@ condition onto a block.
 | `formatDate date format [offset]` | inline, subexpression | See below |
 | `lookup x key` | inline, subexpression | The field or index `key` of `x` |
 
-Inline, the boolean helpers print `true` or `false`. As blocks they take an
+This is the default `handlebars` dialect; [Dialects](#dialects) lists what
+`sendgrid` changes. Inline, the boolean helpers print `true` or `false`. As blocks they take an
 `else`: `{{#equals status "paid"}}Paid{{else}}Due{{/equals}}`.
 
 A name without arguments always reads data, even when a helper has that
@@ -492,7 +541,8 @@ and an unknown helper is an error.
 
 `formatDate` takes:
 
-- a date: a number or numeric string of milliseconds since 1970 (UTC), or an
+- a date: a number or numeric string of milliseconds since 1970 (UTC; the
+  [`sendgrid` dialect](#dialects) differs), or an
   ISO 8601 string, in UTC unless it has an offset. Missing, `null` and `""`
   print nothing; anything else that is not a valid date between the years 0
   and 9999 fails the render with `render_failed`.
@@ -514,6 +564,42 @@ and an unknown helper is an error.
 ```handlebars
 {{formatDate order.placed "dddd D MMMM YYYY [at] HH:mm" "+02:00"}}
 ```
+
+### Variables
+
+Besides the built-in `@index`, `@key`, `@first`, `@last` and `@root`, a
+template may use `@` variables that the request supplies in `variables`, but
+only those named in `TEMPLATER_VARIABLES`. With `TEMPLATER_VARIABLES=unsubscribe,sender`:
+
+```sh
+curl localhost:3000/render -d '{
+  "template": "<a href=\"{{@unsubscribe}}\">Unsubscribe</a> from {{@sender.name}}",
+  "variables": {"unsubscribe": "https://example.com/u/1", "sender": {"name": "Shop"}}}'
+```
+
+Any other `@` name is a `template_invalid` error with reason
+`unknown_variable`, and a request whose `variables` has any other member is
+`400 invalid_request`. Variables come only from the request, never from the
+data, and are the same inside every block (`@../sender` is `@sender`). One
+the request leaves out is missing: blank and falsy. Since the permitted names
+are fixed while the server runs, a cached template renders with any values.
+
+### Dialects
+
+A request's `dialect` chooses how a few things behave; nothing else differs,
+and a template parses the same in both. `handlebars`, the default, follows
+handlebars.js as described above. `sendgrid` follows SendGrid's dynamic
+templates (see [the research](docs/research/sendgrid-dialect.md) for the
+sources, and what is not yet confirmed against SendGrid itself):
+
+| | `handlebars` | `sendgrid` |
+|---|---|---|
+| `{}` | True | False, in every block and helper; `insert` uses its default |
+| `formatDate` of a number | Milliseconds | Seconds when its magnitude is below 100,000,000,000, otherwise milliseconds |
+| `formatDate` of a numeric string | Milliseconds | Not a date: `render_failed` |
+| `equals`, `notEquals` | JavaScript `==` | Numbers and numeric strings by decimal value (`"1"` equals `"1.0"`), anything else by the text it prints (`true` equals `"true"`, `null` equals `""`) |
+| `greaterThan`, `lessThan` | JavaScript `>` and `<` | Numbers and numeric strings by decimal value (`"10"` is greater than `"9"`), two other strings as text, anything else false |
+| `length`, `.length` of a string | Code points | UTF-16 code units, so an emoji counts 2 |
 
 ### Not supported
 

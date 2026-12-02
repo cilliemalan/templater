@@ -47,7 +47,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t siz
     if (!ours && (error.message.empty() || error.offset > size)) __builtin_trap();
 
     if (ours) {
-        for (const auto &member : {envelope.hash, envelope.template_, envelope.format, envelope.data}) {
+        for (const auto &member : {envelope.hash, envelope.template_, envelope.format, envelope.dialect, envelope.validate,
+                                    envelope.data, envelope.variables}) {
             if (member && member->front() == '"') check_string(*member);
         }
     }

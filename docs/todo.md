@@ -68,8 +68,8 @@ Breaking changes are fine, but a request without the new members renders exactly
 
 ## 5. Release
 
-- [ ] README: the new request members, the JSON response, `reason`, `TEMPLATER_VARIABLES` and the dialect in the
+- [x] README: the new request members, the JSON response, `reason`, `TEMPLATER_VARIABLES` and the dialect in the
   language reference.
-- [ ] GLOSSARY.md: dialect, problem, variable.
-- [ ] Fuzz corpus and dictionary: the new members and syntax.
+- [x] GLOSSARY.md: dialect, problem, variable.
+- [x] Fuzz corpus and dictionary: the new members and syntax.
 - [ ] Publish a release, so the image is published with a version tag that Remailer can pin.

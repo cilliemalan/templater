@@ -14,15 +14,27 @@ _Avoid_: Template ID, key, fingerprint
 
 **Data**:
 The structured values supplied by a client for one render. Its content is untrusted and is never retained.
-_Avoid_: Context, model, variables
+_Avoid_: Context, model
+
+**Variable**:
+A value a client supplies for one render under an `@` name, separately from the data, which a template reads as `@name`. Only names the server permits parse, and the data can never supply or replace one. The built-in `@index`, `@key`, `@first`, `@last` and `@root` are not variables in this sense.
+_Avoid_: Global, parameter, substitution
 
 **Render**:
-The combination of one template, one data value and one output format into one output.
+The combination of one template, one data value, its variables, one output format and one dialect into one output.
 _Avoid_: Job, execution, batch
 
 **Output format**:
 Whether a render produces HTML or plain text. It belongs to the render, not the template, and determines only whether substituted values are escaped.
 _Avoid_: Template type, content type
+
+**Dialect**:
+Which templating system's behaviour a render follows where systems differ: handlebars.js (the default) or SendGrid. It belongs to the render, not the template, so a parsed template serves every dialect.
+_Avoid_: Mode, flavour, compatibility setting
+
+**Problem**:
+Something in a successful render that is likely a mistake, such as an output expression that resolved to nothing. It is reported to the client, never enforced; the client decides what to do about it. Distinct from an error, which fails the render.
+_Avoid_: Warning, error, issue
 
 **Helper**:
 A named operation, built into the service, that a template can invoke. Clients cannot define helpers.
