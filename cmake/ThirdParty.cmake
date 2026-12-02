@@ -3,7 +3,20 @@
 
 include(FetchContent)
 
-# uWebSockets and uSockets
+# OpenSSL 3, static, from the build system's packages.
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
+if(OPENSSL_VERSION VERSION_GREATER_EQUAL 4)
+    message(FATAL_ERROR "OpenSSL 3 is required, but OpenSSL ${OPENSSL_VERSION} was found.")
+endif()
+foreach(target IN ITEMS OpenSSL::Crypto OpenSSL::SSL)
+    get_target_property(location ${target} IMPORTED_LOCATION)
+    if(NOT location MATCHES "\\.a$")
+        message(FATAL_ERROR "${target} must be a static library, but resolved to ${location}.")
+    endif()
+endforeach()
+
+# uWebSockets and uSockets, with OpenSSL
 FetchContent_Declare(
     uwebsockets
     GIT_REPOSITORY https://github.com/uNetworking/uWebSockets.git
@@ -17,10 +30,15 @@ FetchContent_MakeAvailable(uwebsockets)
 file(GLOB USOCKETS_SOURCES CONFIGURE_DEPENDS
     "${uwebsockets_SOURCE_DIR}/uSockets/src/*.c"
     "${uwebsockets_SOURCE_DIR}/uSockets/src/eventing/*.c"
+    "${uwebsockets_SOURCE_DIR}/uSockets/src/crypto/*.c"
 )
+list(APPEND USOCKETS_SOURCES "${uwebsockets_SOURCE_DIR}/uSockets/src/crypto/sni_tree.cpp")
 add_library(usockets STATIC ${USOCKETS_SOURCES})
 target_include_directories(usockets SYSTEM PUBLIC "${uwebsockets_SOURCE_DIR}/uSockets/src")
-target_compile_definitions(usockets PUBLIC LIBUS_NO_SSL)
+target_compile_definitions(usockets PUBLIC LIBUS_USE_OPENSSL)
+# uSockets still uses the deprecated DH API, for an option we do not use.
+target_compile_options(usockets PRIVATE -Wno-deprecated-declarations)
+target_link_libraries(usockets PUBLIC OpenSSL::SSL OpenSSL::Crypto)
 
 add_library(uwebsockets INTERFACE)
 target_include_directories(uwebsockets SYSTEM INTERFACE "${uwebsockets_SOURCE_DIR}/src")
@@ -39,19 +57,6 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(yyjson)
 get_target_property(YYJSON_INCLUDES yyjson INTERFACE_INCLUDE_DIRECTORIES)
 set_target_properties(yyjson PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${YYJSON_INCLUDES}")
-
-# OpenSSL 3, static, from the build system's packages.
-set(OPENSSL_USE_STATIC_LIBS TRUE)
-find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
-if(OPENSSL_VERSION VERSION_GREATER_EQUAL 4)
-    message(FATAL_ERROR "OpenSSL 3 is required, but OpenSSL ${OPENSSL_VERSION} was found.")
-endif()
-foreach(target IN ITEMS OpenSSL::Crypto OpenSSL::SSL)
-    get_target_property(location ${target} IMPORTED_LOCATION)
-    if(NOT location MATCHES "\\.a$")
-        message(FATAL_ERROR "${target} must be a static library, but resolved to ${location}.")
-    endif()
-endforeach()
 
 find_package(Threads REQUIRED)
 

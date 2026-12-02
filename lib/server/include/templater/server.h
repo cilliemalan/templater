@@ -9,7 +9,7 @@
 
 namespace templater {
 
-// The HTTP server:
+// The HTTP server, over TLS 1.2 or 1.3 when a certificate is configured:
 //
 //   POST /render   renders a template (see RenderService)
 //   /render        405 for any other method
@@ -28,8 +28,11 @@ namespace templater {
 // either cap, requests are answered 503 overloaded.
 class Server {
 public:
-    // Opens the template cache in the configured directory. Throws
-    // std::system_error when it cannot, as when another process holds it.
+    // Opens the template cache in the configured directory, and checks the
+    // TLS certificate and key when TLS is configured. Throws
+    // std::system_error when the cache cannot be opened, as when another
+    // process holds it, and TlsError when the certificate or key cannot be
+    // used.
     Server(const Config &config, Logger &log);
     ~Server();
 

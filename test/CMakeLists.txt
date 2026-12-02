@@ -14,6 +14,7 @@ add_executable(testtemplater
     server/load_test.cpp
     server/render_service_test.cpp
     server/server_test.cpp
+    server/tls_test.cpp
 )
 target_link_libraries(testtemplater PRIVATE
     templater_cache
@@ -24,6 +25,7 @@ target_link_libraries(testtemplater PRIVATE
     templater_warnings
     yyjson
     GTest::gtest_main
+    OpenSSL::SSL
     Threads::Threads
 )
 target_compile_definitions(testtemplater PRIVATE

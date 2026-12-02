@@ -54,6 +54,7 @@ TEST(Config, Defaults) {
     EXPECT_EQ(config.cache_max_entries, 100000u);
     EXPECT_EQ(config.shutdown_grace, 10s);
     EXPECT_TRUE(config.log_requests);
+    EXPECT_FALSE(config.tls());
     // The same as a default-constructed one.
     EXPECT_EQ(load({}).max_template, Config().max_template);
 }
@@ -78,7 +79,12 @@ TEST(Config, ReadsEverySetting) {
         "TEMPLATER_CACHE_MAX_ENTRIES=7",
         "TEMPLATER_SHUTDOWN_GRACE=0s",
         "TEMPLATER_LOG_REQUESTS=false",
+        "TEMPLATER_TLS_CERT_FILE=/etc/templater/cert.pem",
+        "TEMPLATER_TLS_KEY_FILE=/etc/templater/key.pem",
     });
+    EXPECT_TRUE(config.tls());
+    EXPECT_EQ(config.tls_cert_file, "/etc/templater/cert.pem");
+    EXPECT_EQ(config.tls_key_file, "/etc/templater/key.pem");
     EXPECT_EQ(config.address, "127.0.0.1");
     EXPECT_EQ(config.port, 8080);
     EXPECT_EQ(config.cache_directory, "/var/cache/templater");
@@ -129,7 +135,7 @@ TEST(Config, RejectsInvalidValuesNamingTheVariable) {
              "TEMPLATER_RENDER_TIMEOUT=100000s", "TEMPLATER_RECEIVE_TIMEOUT=0s", "TEMPLATER_SHUTDOWN_GRACE=10", "TEMPLATER_MAX_NESTING=0",
              "TEMPLATER_MAX_JSON_NESTING=100001", "TEMPLATER_MAX_CONNECTIONS=0", "TEMPLATER_CACHE_MAX_ENTRIES=0",
              "TEMPLATER_CACHE_MAX_SIZE=0B", "TEMPLATER_LOG_REQUESTS=yes", "TEMPLATER_LOG_REQUESTS=TRUE",
-             "TEMPLATER_LOG_REQUESTS", "TEMPLATER_CACHE_DIR=",
+             "TEMPLATER_LOG_REQUESTS", "TEMPLATER_CACHE_DIR=", "TEMPLATER_TLS_CERT_FILE=", "TEMPLATER_TLS_KEY_FILE=",
          }) {
         const std::string name = std::string(variable).substr(0, std::string(variable).find('='));
         const std::string message = failure({variable});
@@ -145,6 +151,12 @@ TEST(Config, RejectsUnknownSettings) {
     EXPECT_EQ(failure({"TEMPLATER_listen=0.0.0.0:1"}), "unknown setting TEMPLATER_listen");
     // Other variables are not ours.
     EXPECT_EQ(failure({"TEMPLATERX=1", "XTEMPLATER_LISTEN=1", "templater_listen=1"}), "");
+}
+
+TEST(Config, TlsNeedsBothCertificateAndKey) {
+    EXPECT_EQ(failure({"TEMPLATER_TLS_CERT_FILE=/c.pem"}), "TEMPLATER_TLS_CERT_FILE needs TEMPLATER_TLS_KEY_FILE");
+    EXPECT_EQ(failure({"TEMPLATER_TLS_KEY_FILE=/k.pem"}), "TEMPLATER_TLS_KEY_FILE needs TEMPLATER_TLS_CERT_FILE");
+    EXPECT_TRUE(load({"TEMPLATER_TLS_CERT_FILE=/c.pem", "TEMPLATER_TLS_KEY_FILE=/k.pem"}).tls());
 }
 
 TEST(Config, TheFirstOfDuplicatesCounts) {

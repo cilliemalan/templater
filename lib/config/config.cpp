@@ -118,6 +118,15 @@ std::function<bool(std::string_view, Config &)> duration(std::chrono::millisecon
     };
 }
 
+// A path: not empty, and with no NUL in it.
+std::function<bool(std::string_view, Config &)> path(std::string Config::*field) {
+    return [field](std::string_view text, Config &config) {
+        if (text.empty() || text.find('\0') != std::string_view::npos) return false;
+        config.*field = std::string(text);
+        return true;
+    };
+}
+
 const std::vector<Setting> &settings() {
     constexpr std::uint64_t kSizeMax = std::numeric_limits<std::size_t>::max();
     constexpr std::uint64_t kHuge = std::uint64_t{1} << 50;
@@ -127,12 +136,9 @@ const std::vector<Setting> &settings() {
     constexpr std::uint64_t kConnectionsMax = std::uint64_t{1} << 24;
     static const std::vector<Setting> all = {
         {"LISTEN", "a numeric address and port, such as 0.0.0.0:3000 or [::]:3000", parse_listen},
-        {"CACHE_DIR", "a directory",
-         [](std::string_view text, Config &config) {
-             if (text.empty() || text.find('\0') != std::string_view::npos) return false;
-             config.cache_directory = std::string(text);
-             return true;
-         }},
+        {"CACHE_DIR", "a directory", path(&Config::cache_directory)},
+        {"TLS_CERT_FILE", "a file", path(&Config::tls_cert_file)},
+        {"TLS_KEY_FILE", "a file", path(&Config::tls_key_file)},
         {"MAX_TEMPLATE_SIZE", "a size under 4 GiB", size(&Config::max_template, std::min(kSizeMax, kTemplateMax))},
         {"MAX_DATA_SIZE", "a size", size(&Config::max_data, std::min(kSizeMax, kHuge))},
         {"MAX_BODY_SIZE", "a size", size(&Config::max_body, std::min(kSizeMax, kHuge))},
@@ -187,6 +193,11 @@ Config load_config(const char *const *environment, std::optional<std::size_t> st
         if (!setting->apply(value, config)) {
             throw ConfigError("invalid " + std::string(name) + ": expected " + std::string(setting->expected));
         }
+    }
+
+    if (config.tls_cert_file.empty() != config.tls_key_file.empty()) {
+        throw ConfigError(config.tls_cert_file.empty() ? "TEMPLATER_TLS_KEY_FILE needs TEMPLATER_TLS_CERT_FILE"
+                                                       : "TEMPLATER_TLS_CERT_FILE needs TEMPLATER_TLS_KEY_FILE");
     }
 
     if (stack_size) {

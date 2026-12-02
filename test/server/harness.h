@@ -5,6 +5,8 @@
 #include "templater/server.h"
 
 #include <gtest/gtest.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -123,9 +125,20 @@ struct Response {
     }
 };
 
-// One client connection.
+// One client connection, over TCP or TLS.
 class Client {
 public:
+    // Over TLS with this context: connected() is false when the handshake fails.
+    Client(int port, SSL_CTX *tls) : Client(port) {
+        if (!connected_) return;
+        ssl_ = SSL_new(tls);
+        SSL_set_fd(ssl_, fd_);
+        SSL_set_tlsext_host_name(ssl_, "localhost");
+        SSL_set1_host(ssl_, "localhost");
+        connected_ = SSL_connect(ssl_) == 1;
+        ERR_clear_error();
+    }
+
     // A `receive_buffer` other than 0 sets the socket's receive buffer, to
     // make a slow client.
     explicit Client(int port, int receive_buffer = 0) {
@@ -142,12 +155,16 @@ public:
         connected_ = connect(fd_, reinterpret_cast<sockaddr *>(&address), sizeof address) == 0;
     }
     ~Client() {
+        if (ssl_ != nullptr) SSL_free(ssl_);
         if (fd_ >= 0) close(fd_);
     }
     Client(const Client &) = delete;
     Client &operator=(const Client &) = delete;
 
     bool connected() const { return connected_; }
+
+    // The TLS session, or null over TCP.
+    SSL *ssl() const { return ssl_; }
 
     // Closes the connection: with a FIN when `reset` is false, otherwise with
     // an RST, as a client that crashes or times out might.
@@ -166,6 +183,11 @@ public:
     std::size_t buffered() const { return buffer_.size(); }
 
     bool send(const std::string &bytes) {
+        if (ssl_ != nullptr) {
+            const bool sent = SSL_write(ssl_, bytes.data(), static_cast<int>(bytes.size())) == static_cast<int>(bytes.size());
+            ERR_clear_error();
+            return sent;
+        }
         return ::send(fd_, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size());
     }
 
@@ -212,7 +234,15 @@ public:
 private:
     bool fill() {
         char chunk[65536];
-        const ssize_t n = recv(fd_, chunk, sizeof chunk, 0);
+        ssize_t n;
+        if (ssl_ != nullptr) {
+            n = SSL_read(ssl_, chunk, sizeof chunk);
+            // A clean close, with or without close_notify, reads as an end of file.
+            if (n <= 0) n = SSL_get_error(ssl_, static_cast<int>(n)) == SSL_ERROR_ZERO_RETURN ? 0 : -1;
+            ERR_clear_error();
+        } else {
+            n = recv(fd_, chunk, sizeof chunk, 0);
+        }
         last_read_ = n;
         if (n <= 0) return false;
         buffer_.append(chunk, static_cast<std::size_t>(n));
@@ -220,6 +250,7 @@ private:
     }
 
     int fd_;
+    SSL *ssl_ = nullptr;
     bool connected_ = false;
     std::string buffer_;
     ssize_t last_read_ = -1;

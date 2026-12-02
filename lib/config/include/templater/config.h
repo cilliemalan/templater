@@ -16,6 +16,12 @@ struct Config {
     std::uint16_t port = 3000;        // 0 picks a free port
     std::string cache_directory = "/cache";
 
+    // TLS, when both are set: PEM files of the certificate chain (the
+    // server's certificate first) and its unencrypted private key.
+    std::string tls_cert_file;
+    std::string tls_key_file;
+    bool tls() const { return !tls_cert_file.empty(); }
+
     std::size_t max_template = std::size_t{1} << 20; // bytes, UTF-8 as decoded
     std::size_t max_data = std::size_t{100} << 10;   // bytes of JSON as sent
     std::size_t max_body = std::size_t{8} << 20;
@@ -55,6 +61,8 @@ constexpr std::size_t kStackReserve = std::size_t{256} << 10;
 //
 //   TEMPLATER_LISTEN                  address:port, numeric; IPv6 as [::1]:3000
 //   TEMPLATER_CACHE_DIR               directory for the template cache
+//   TEMPLATER_TLS_CERT_FILE           PEM certificate chain; needs the key file
+//   TEMPLATER_TLS_KEY_FILE            PEM private key, unencrypted; needs the certificate file
 //   TEMPLATER_MAX_TEMPLATE_SIZE       size
 //   TEMPLATER_MAX_DATA_SIZE           size
 //   TEMPLATER_MAX_BODY_SIZE           size

@@ -2,8 +2,10 @@
 
 #include "templater/cache.h"
 #include "templater/render_service.h"
+#include "templater/tls.h"
 
 #include <App.h>
+#include <openssl/ssl.h>
 
 #include <algorithm>
 #include <charconv>
@@ -20,7 +22,6 @@ namespace templater {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using Response = uWS::HttpResponse<false>;
 
 // How often the event loop checks for shutdown signals and, while shutting
 // down, for connections that have gone idle.
@@ -28,9 +29,9 @@ constexpr int tick_interval_ms = 50;
 
 // Exposes the bytes a response's socket still holds in user space, which
 // uWebSockets keeps protected.
-struct Backpressure : uWS::AsyncSocket<false> {
-    static unsigned int of(Response *res) {
-        return static_cast<Backpressure *>(static_cast<uWS::AsyncSocket<false> *>(res))->getBufferedAmount();
+template <bool SSL> struct Backpressure : uWS::AsyncSocket<SSL> {
+    static unsigned int of(uWS::HttpResponse<SSL> *res) {
+        return static_cast<Backpressure *>(static_cast<uWS::AsyncSocket<SSL> *>(res))->getBufferedAmount();
     }
 };
 
@@ -66,15 +67,17 @@ private:
     std::uint64_t amount_ = 0;
 };
 
-struct PendingRender;
+template <bool SSL> struct PendingRender;
 
 // The requests whose bodies are arriving, oldest first, and so in the order of
 // their receive deadlines.
-using Receiving = std::list<PendingRender *>;
+template <bool SSL> using Receiving = std::list<PendingRender<SSL> *>;
 
 // A request to /render whose body is arriving.
-struct PendingRender {
-    PendingRender(std::uint64_t &buffered_bodies, Receiving &receiving, Response *res)
+template <bool SSL> struct PendingRender {
+    using Response = uWS::HttpResponse<SSL>;
+
+    PendingRender(std::uint64_t &buffered_bodies, Receiving<SSL> &receiving, Response *res)
         : res(res), reservation(buffered_bodies), receiving(&receiving),
           entry(receiving.insert(receiving.end(), this)) {}
     ~PendingRender() { finish(); }
@@ -94,8 +97,8 @@ struct PendingRender {
     std::size_t received = 0; // bytes of body so far
     bool done = false;        // answered: ignore whatever else arrives
     Reservation reservation;  // against the buffered bodies, covering body's capacity
-    Receiving *receiving;     // while the body is arriving
-    Receiving::iterator entry;
+    Receiving<SSL> *receiving; // while the body is arriving
+    typename Receiving<SSL>::iterator entry;
 };
 
 // A reply's body that the client has not taken yet.
@@ -107,10 +110,22 @@ struct PendingReply {
     Reservation reservation; // against the buffered responses: the bytes still unsent
 };
 
-} // namespace
+// What Server runs: an Http<false> for plain HTTP, or an Http<true> for HTTPS.
+class Engine {
+public:
+    virtual ~Engine() = default;
+    virtual bool run(const std::function<void(int)> &on_listen, std::function<int()> shutdown_requests,
+                     std::atomic<void *> &loop) = 0;
+    virtual void begin_shutdown() noexcept = 0;
+    virtual void stop_now(std::string_view why) noexcept = 0;
+};
 
-struct Server::State {
-    State(const Config &config, Logger &log)
+template <bool SSL> class Http final : public Engine {
+public:
+    using Response = uWS::HttpResponse<SSL>;
+    using Pending = PendingRender<SSL>;
+
+    Http(const Config &config, Logger &log)
         : config(config), log(log),
           cache(config.cache_directory, CacheLimits{config.cache_max_bytes, config.cache_max_entries},
                 [&log](const std::string &message) { log.warn("cache: " + message); }),
@@ -257,7 +272,7 @@ struct Server::State {
             send(res, overloaded("responses"), start, 0, true);
             return;
         }
-        auto pending = std::make_shared<PendingRender>(buffered_bodies, receiving, res);
+        auto pending = std::make_shared<Pending>(buffered_bodies, receiving, res);
         pending->start = start;
         if (!pending->reservation.resize(expected, config.max_buffered_bodies)) {
             send(res, overloaded("request bodies"), start, 0, true);
@@ -278,7 +293,7 @@ struct Server::State {
 
     // Everything runs here, on the event loop's thread: once the body is
     // complete, it is parsed, rendered and answered at once, with no queue.
-    void receive(Response *res, PendingRender &pending, std::string_view chunk, bool last) {
+    void receive(Response *res, Pending &pending, std::string_view chunk, bool last) {
         if (pending.done) return;
         // Counted as they arrive, so that chunked bodies are limited too.
         pending.received += chunk.size();
@@ -315,7 +330,7 @@ struct Server::State {
     void expire() noexcept {
         const auto now = Clock::now();
         while (!receiving.empty() && now - receiving.front()->start >= config.receive_timeout) {
-            PendingRender &pending = *receiving.front();
+            Pending &pending = *receiving.front();
             Response *res = pending.res;
             drop(pending);
             guard(res, [&] {
@@ -341,12 +356,12 @@ struct Server::State {
     // accepting connections, closes the idle ones, and lets the requests in
     // progress finish within the grace period, closing each connection after
     // its reply.
-    void begin_shutdown() noexcept {
+    void begin_shutdown() noexcept override {
         if (draining || closing) return;
         draining = true;
         drain_deadline = Clock::now() + config.shutdown_grace;
         if (listen_socket != nullptr) {
-            us_listen_socket_close(0, listen_socket);
+            us_listen_socket_close(SSL, listen_socket);
             listen_socket = nullptr;
         }
         close_idle();
@@ -359,7 +374,7 @@ struct Server::State {
     }
 
     // Stops at once, closing every connection, whatever it is doing.
-    void stop_now(std::string_view why) noexcept {
+    void stop_now(std::string_view why) noexcept override {
         if (closing) return;
         try {
             log.warn("stopping at once (" + std::string(why) + "): closing " + std::to_string(open.size()) +
@@ -372,9 +387,9 @@ struct Server::State {
     // Whether a connection has nothing in progress: no request body arriving,
     // and no reply or part of one still waiting to be sent.
     bool idle(Response *res) const {
-        if (replying.count(res) != 0 || Backpressure::of(res) != 0) return false;
+        if (replying.count(res) != 0 || Backpressure<SSL>::of(res) != 0) return false;
         return std::none_of(receiving.begin(), receiving.end(),
-                            [res](const PendingRender *pending) { return pending->res == res; });
+                            [res](const Pending *pending) { return pending->res == res; });
     }
 
     // Closes the connections that have nothing in progress. A connection
@@ -430,11 +445,83 @@ struct Server::State {
     }
 
     // Frees a request's body, which is answered or given up on.
-    static void drop(PendingRender &pending) {
+    static void drop(Pending &pending) {
         pending.finish();
         pending.done = true;
         std::string().swap(pending.body);
         pending.reservation.release();
+    }
+
+    bool run(const std::function<void(int)> &on_listen, std::function<int()> requests,
+             std::atomic<void *> &loop) override {
+        shutdown_requests = std::move(requests);
+        uWS::SocketContextOptions options{};
+        if constexpr (SSL) {
+            options.cert_file_name = config.tls_cert_file.c_str();
+            options.key_file_name = config.tls_key_file.c_str();
+        }
+        uWS::TemplatedApp<SSL> app(options);
+        if (app.constructorFailed()) {
+            log.error("cannot set up TLS with the configured certificate and key");
+            on_listen(0);
+            return false;
+        }
+        if constexpr (SSL) {
+            // uSockets already refuses anything older than TLS 1.2.
+            auto *context = static_cast<SSL_CTX *>(app.getNativeHandle());
+            SSL_CTX_set_min_proto_version(context, TLS1_2_VERSION);
+            SSL_CTX_set_max_proto_version(context, TLS1_3_VERSION);
+        }
+        app.filter([this](auto *res, int change) { connection(res, change); });
+        app.post("/render", [this](auto *res, auto *req) { guard(res, [&] { render(res, req); }); });
+        app.any("/render", [this](auto *res, auto *) {
+            guard(res, [&] {
+                send(res, error_reply(405, "method_not_allowed", "use POST"), Clock::now(), 0, false, "POST");
+            });
+        });
+        // Without a route uWebSockets drops the connection.
+        app.any("/*", [this](auto *res, auto *) {
+            guard(res, [&] { send(res, error_reply(404, "not_found", "no such path"), Clock::now(), 0, false); });
+        });
+
+        us_listen_socket_t *socket = nullptr;
+        // Exclusive: without it uSockets sets SO_REUSEPORT, and a second process
+        // would share the port instead of failing to bind.
+        app.listen(config.address, config.port, LIBUS_LISTEN_EXCLUSIVE_PORT,
+                   [&socket](us_listen_socket_t *bound) { socket = bound; });
+        if (socket == nullptr) {
+            on_listen(0);
+            return false;
+        }
+
+        // Answers requests whose bodies arrive too slowly. uWebSockets' own idle
+        // timeout is reset as body bytes arrive, so it does not bound the total.
+        us_timer_t *timer = us_create_timer(reinterpret_cast<us_loop_t *>(uWS::Loop::get()), 0, sizeof(Http *));
+        *static_cast<Http **>(us_timer_ext(timer)) = this;
+        const int interval = expire_interval_ms();
+        us_timer_set(
+            timer, [](us_timer_t *t) { (*static_cast<Http **>(us_timer_ext(t)))->expire(); }, interval, interval);
+
+        // Checks for signals, and drives a graceful shutdown.
+        us_timer_t *ticker = us_create_timer(reinterpret_cast<us_loop_t *>(uWS::Loop::get()), 0, sizeof(Http *));
+        *static_cast<Http **>(us_timer_ext(ticker)) = this;
+        us_timer_set(
+            ticker, [](us_timer_t *t) { (*static_cast<Http **>(us_timer_ext(t)))->tick(); }, tick_interval_ms,
+            tick_interval_ms);
+
+        listen_socket = socket;
+        close_all = [&app, timer, ticker] {
+            us_timer_close(timer);
+            us_timer_close(ticker);
+            app.close();
+        };
+        loop.store(uWS::Loop::get());
+        on_listen(us_socket_local_port(SSL, reinterpret_cast<us_socket_t *>(socket)));
+        app.run();
+        loop.store(nullptr);
+        close_all = nullptr;
+        listen_socket = nullptr;
+        return true;
     }
 
     Config config;
@@ -446,7 +533,7 @@ struct Server::State {
     bool refusing = false; // over the connection cap since the last warning
     std::uint64_t buffered_bodies = 0;
     std::uint64_t buffered_responses = 0;
-    Receiving receiving;
+    Receiving<SSL> receiving;
 
     std::unordered_set<Response *> open;     // every connection
     std::unordered_set<Response *> replying; // with a reply not yet handed to the socket in full
@@ -458,75 +545,37 @@ struct Server::State {
     Clock::time_point drain_deadline;
 };
 
-Server::Server(const Config &config, Logger &log) : state_(std::make_unique<State>(config, log)) {}
+} // namespace
+
+struct Server::State {
+    std::unique_ptr<Engine> engine;
+};
+
+
+Server::Server(const Config &config, Logger &log) : state_(std::make_unique<State>()) {
+    if (config.tls()) {
+        check_tls_files(config.tls_cert_file, config.tls_key_file);
+        state_->engine = std::make_unique<Http<true>>(config, log);
+    } else {
+        state_->engine = std::make_unique<Http<false>>(config, log);
+    }
+}
 
 Server::~Server() = default;
 
 bool Server::run(const std::function<void(int)> &on_listen, std::function<int()> shutdown_requests) {
-    State &state = *state_;
-    state.shutdown_requests = std::move(shutdown_requests);
-    uWS::App app;
-    app.filter([&state](auto *res, int change) { state.connection(res, change); });
-    app.post("/render", [&state](auto *res, auto *req) { State::guard(res, [&] { state.render(res, req); }); });
-    app.any("/render", [&state](auto *res, auto *) {
-        State::guard(res, [&] {
-            state.send(res, error_reply(405, "method_not_allowed", "use POST"), Clock::now(), 0, false, "POST");
-        });
-    });
-    // Without a route uWebSockets drops the connection.
-    app.any("/*", [&state](auto *res, auto *) {
-        State::guard(res, [&] { state.send(res, error_reply(404, "not_found", "no such path"), Clock::now(), 0, false); });
-    });
-
-    us_listen_socket_t *listen_socket = nullptr;
-    // Exclusive: without it uSockets sets SO_REUSEPORT, and a second process
-    // would share the port instead of failing to bind.
-    app.listen(state.config.address, state.config.port, LIBUS_LISTEN_EXCLUSIVE_PORT,
-               [&listen_socket](us_listen_socket_t *socket) { listen_socket = socket; });
-    if (listen_socket == nullptr) {
-        on_listen(0);
-        return false;
-    }
-
-    // Answers requests whose bodies arrive too slowly. uWebSockets' own idle
-    // timeout is reset as body bytes arrive, so it does not bound the total.
-    us_timer_t *timer = us_create_timer(reinterpret_cast<us_loop_t *>(uWS::Loop::get()), 0, sizeof(State *));
-    *static_cast<State **>(us_timer_ext(timer)) = &state;
-    const int interval = state.expire_interval_ms();
-    us_timer_set(
-        timer, [](us_timer_t *t) { (*static_cast<State **>(us_timer_ext(t)))->expire(); }, interval, interval);
-
-    // Checks for signals, and drives a graceful shutdown.
-    us_timer_t *ticker = us_create_timer(reinterpret_cast<us_loop_t *>(uWS::Loop::get()), 0, sizeof(State *));
-    *static_cast<State **>(us_timer_ext(ticker)) = &state;
-    us_timer_set(
-        ticker, [](us_timer_t *t) { (*static_cast<State **>(us_timer_ext(t)))->tick(); }, tick_interval_ms,
-        tick_interval_ms);
-
-    state.listen_socket = listen_socket;
-    state.close_all = [&app, timer, ticker] {
-        us_timer_close(timer);
-        us_timer_close(ticker);
-        app.close();
-    };
-    loop_.store(uWS::Loop::get());
-    on_listen(us_socket_local_port(0, reinterpret_cast<us_socket_t *>(listen_socket)));
-    app.run();
-    loop_.store(nullptr);
-    state.close_all = nullptr;
-    state.listen_socket = nullptr;
-    return true;
+    return state_->engine->run(on_listen, std::move(shutdown_requests), loop_);
 }
 
 void Server::stop() {
     if (auto *loop = static_cast<uWS::Loop *>(loop_.load())) {
-        loop->defer([this] { state_->begin_shutdown(); });
+        loop->defer([this] { state_->engine->begin_shutdown(); });
     }
 }
 
 void Server::stop_now() {
     if (auto *loop = static_cast<uWS::Loop *>(loop_.load())) {
-        loop->defer([this] { state_->stop_now("asked to"); });
+        loop->defer([this] { state_->engine->stop_now("asked to"); });
     }
 }
 

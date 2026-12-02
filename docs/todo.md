@@ -163,8 +163,8 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 
 ## 7. TLS and authentication
 
-- [ ] Build uSockets with OpenSSL (`LIBUS_USE_OPENSSL` instead of `LIBUS_NO_SSL`, and compile `crypto/sni_tree.cpp`). Run either `uWS::App` or `uWS::SSLApp` behind one interface.
-- [ ] TLS 1.2 and 1.3, PEM cert and key files. Check at startup that they load and match. Rotation is a restart.
+- [x] Build uSockets with OpenSSL (`LIBUS_USE_OPENSSL` instead of `LIBUS_NO_SSL`, and compile `crypto/sni_tree.cpp`). Run either `uWS::App` or `uWS::SSLApp` behind one interface.
+- [x] TLS 1.2 and 1.3, PEM cert and key files. Check at startup that they load and match. Rotation is a restart.
 - [ ] `TEMPLATER_AUTH=none|key|client-cert`, exactly one mode. TLS is optional with `none` and **mandatory** otherwise: refuse to start without it.
 - [ ] `key` mode: `Authorization: Bearer <key>`, checked before the body is read. Keys come from `TEMPLATER_KEYS_FILE`, one per line, so they can be rotated. Refuse to start if it is empty. Compare in constant time.
 - [ ] `client-cert` mode: any certificate signed by the configured CA is accepted. Refuse to start without a CA. The handshake accepts clients without a certificate, and `/render` answers them 401, checked before the body is read. A certificate that fails verification still fails the handshake.

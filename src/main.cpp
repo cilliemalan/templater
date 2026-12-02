@@ -2,6 +2,7 @@
 #include "templater/log.h"
 #include "templater/server.h"
 #include "templater/signals.h"
+#include "templater/tls.h"
 
 #include <unistd.h>
 
@@ -22,13 +23,17 @@ int main() {
     log.info("starting: templates up to " + std::to_string(config.max_template) + " bytes, data up to " +
              std::to_string(config.max_data) + " bytes, " + std::to_string(config.max_steps) + " steps and " +
              std::to_string(config.render_timeout.count()) + " ms per render, cache of " +
-             std::to_string(config.cache_max_bytes) + " bytes in " + config.cache_directory);
+             std::to_string(config.cache_max_bytes) + " bytes in " + config.cache_directory + ", " +
+             (config.tls() ? "TLS" : "plain HTTP"));
 
     std::unique_ptr<templater::Server> server;
     try {
         server = std::make_unique<templater::Server>(config, log);
     } catch (const std::system_error &error) {
         log.error(std::string("template cache: ") + error.what());
+        return 1;
+    } catch (const templater::TlsError &error) {
+        log.error(std::string("TLS: ") + error.what());
         return 1;
     }
     // Before listening, so that no signal finds the default action.

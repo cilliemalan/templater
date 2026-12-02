@@ -132,6 +132,8 @@ variable, or an invalid value, stops startup with an error naming it.
 |---|---|---|
 | `TEMPLATER_LISTEN` | `0.0.0.0:3000` | Numeric address and port; IPv6 as `[::]:3000` |
 | `TEMPLATER_CACHE_DIR` | `/cache` | Directory for the template cache |
+| `TEMPLATER_TLS_CERT_FILE` | none | PEM certificate chain, the server's certificate first. Needs the key file |
+| `TEMPLATER_TLS_KEY_FILE` | none | PEM private key, unencrypted. Needs the certificate file |
 | `TEMPLATER_MAX_TEMPLATE_SIZE` | `1MiB` | Under 4 GiB |
 | `TEMPLATER_MAX_DATA_SIZE` | `100KiB` | Bytes of JSON as sent |
 | `TEMPLATER_MAX_BODY_SIZE` | `8MiB` | |
@@ -154,6 +156,10 @@ Counts are positive decimal integers. Sizes are counts, optionally followed by
 
 `TEMPLATER_MAX_NESTING` must leave the main thread's stack (`ulimit -s`) enough
 room: 256 KiB plus 4 KiB per level. Startup says how deep it may go.
+
+With a certificate and key, the server speaks only HTTPS, over TLS 1.2 or 1.3.
+Startup fails unless both files load and the key belongs to the certificate. To
+rotate them, replace the files and restart.
 
 SIGTERM or SIGINT shuts the server down gracefully: it stops accepting
 connections, closes idle ones, and gives requests whose bodies are arriving or
