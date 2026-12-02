@@ -80,16 +80,16 @@ Pure functions: template bytes + data + format + limits → output or error. No 
 Templates live on disk so process memory does not grow. The OS page cache decides what stays in RAM.
 
 - [x] SHA3-256 of the exact template bytes through OpenSSL EVP. Check published test vectors.
-- [ ] Use a dedicated subdirectory of the configured directory, with files named by 64 lowercase hex characters. Open with `O_NOFOLLOW`.
-- [ ] Take an exclusive lock on startup, and refuse to start if another process holds it.
-- [ ] After locking, wipe the cache. Delete only regular files in that subdirectory matching our naming patterns (including temporary files).
-- [ ] In-memory index only: hash, size and LRU position.
-- [ ] Insert: write a temporary file, then rename. No `fsync`, since the cache is disposable. Inserting a hash that is already present only refreshes its LRU position.
-- [ ] Lookup: plain `open` + `read`, no mmap. A missing, short or unreadable file drops the entry and counts as a cache miss.
-- [ ] Validate hashes as exactly 64 hex characters before they get near a path.
-- [ ] Evict by LRU on both caps: total bytes (each file rounded up to 4 KiB) and entry count.
-- [ ] A failed write (for example, a full disk) is logged and never fails the render.
-- [ ] Tests: eviction order, both caps, startup wipe leaves foreign files alone, locking.
+- [x] Use a dedicated subdirectory of the configured directory, with files named by 64 lowercase hex characters. Open with `O_NOFOLLOW`.
+- [x] Take an exclusive lock on startup, and refuse to start if another process holds it.
+- [x] After locking, wipe the cache. Delete only regular files in that subdirectory matching our naming patterns (including temporary files).
+- [x] In-memory index only: hash, size and LRU position.
+- [x] Insert: write a temporary file, then rename. No `fsync`, since the cache is disposable. Inserting a hash that is already present only refreshes its LRU position.
+- [x] Lookup: plain `open` + `read`, no mmap. A missing, short or unreadable file drops the entry and counts as a cache miss.
+- [x] Validate hashes as exactly 64 hex characters before they get near a path.
+- [x] Evict by LRU on both caps: total bytes (each file rounded up to 4 KiB) and entry count.
+- [x] A failed write (for example, a full disk) is logged and never fails the render.
+- [x] Tests: eviction order, both caps, startup wipe leaves foreign files alone, locking.
 
 ## 4. Configuration and logging
 

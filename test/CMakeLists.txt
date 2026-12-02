@@ -1,4 +1,5 @@
 add_executable(testtemplater
+    cache/cache_test.cpp
     cache/hash_test.cpp
     config/config_test.cpp
     engine/data_test.cpp
