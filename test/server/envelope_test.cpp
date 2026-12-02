@@ -27,12 +27,14 @@ EnvelopeError::Kind failure(const std::string &body, std::size_t max_nesting = 6
 TEST(Envelope, FindsTheKnownMembersAsSent) {
     Envelope envelope;
     EnvelopeError error;
-    ASSERT_TRUE(scan(R"( {"template": "a{{b}}", "x": [1, {"hash": 2}], "format":"text", "data": {"b" : [1, 2]} } )",
+    ASSERT_TRUE(scan(R"( {"template": "a{{b}}", "x": [1, {"hash": 2}], "format":"text", "dialect": "sendgrid",)"
+                     R"( "data": {"b" : [1, 2]} } )",
                      envelope, error))
         << error.message;
     EXPECT_FALSE(envelope.hash);
     EXPECT_EQ(envelope.template_, R"("a{{b}}")");
     EXPECT_EQ(envelope.format, R"("text")");
+    EXPECT_EQ(envelope.dialect, R"("sendgrid")");
     EXPECT_EQ(envelope.data, R"({"b" : [1, 2]})");
 }
 

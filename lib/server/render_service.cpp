@@ -124,6 +124,18 @@ Reply RenderService::render(std::string_view body) {
         }
     }
 
+    Dialect dialect = Dialect::handlebars;
+    if (envelope.dialect) {
+        const std::string name = is_string(*envelope.dialect) ? decode_json_string(*envelope.dialect) : std::string();
+        if (name == "handlebars") {
+            dialect = Dialect::handlebars;
+        } else if (name == "sendgrid") {
+            dialect = Dialect::sendgrid;
+        } else {
+            return error_reply(400, "invalid_request", "\"dialect\" must be \"handlebars\" or \"sendgrid\"");
+        }
+    }
+
     if (envelope.data && envelope.data->size() > config_.max_data) {
         return error_reply(413, "data_too_large",
                            "\"data\" is larger than " + std::to_string(config_.max_data) + " bytes");
@@ -210,7 +222,7 @@ Reply RenderService::render(std::string_view body) {
     limits.deadline = deadline;
     Reply reply;
     RenderError render_error;
-    if (!templater::render(*cached, data.root(), format, limits, reply.body, render_error)) {
+    if (!templater::render(*cached, data.root(), format, dialect, limits, reply.body, render_error)) {
         return fail(error_reply(422, render_error_code(render_error.kind), render_error.message,
                                 ErrorPosition{render_error.position.line, render_error.position.column}));
     }

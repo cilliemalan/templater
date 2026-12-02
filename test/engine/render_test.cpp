@@ -13,6 +13,7 @@ namespace {
 
 using templater::Data;
 using templater::DataError;
+using templater::Dialect;
 using templater::OutputFormat;
 using templater::RenderError;
 using templater::RenderLimits;
@@ -21,7 +22,8 @@ using templater::TemplateError;
 
 // The output, or the error with "ERROR" and its position before it.
 std::string rendered(std::string_view source, std::string_view json = "{}",
-                     OutputFormat format = OutputFormat::html, const RenderLimits &limits = {}) {
+                     OutputFormat format = OutputFormat::html, const RenderLimits &limits = {},
+                     Dialect dialect = Dialect::handlebars) {
     Template parsed;
     TemplateError template_error;
     if (!parsed.parse(std::string(source), template_error)) return "PARSE " + template_error.message;
@@ -30,7 +32,7 @@ std::string rendered(std::string_view source, std::string_view json = "{}",
     if (!data.parse(json, data_error)) return "DATA " + data_error.message;
     std::string output = "before";
     RenderError error;
-    if (templater::render(parsed, data.root(), format, limits, output, error)) return output;
+    if (templater::render(parsed, data.root(), format, dialect, limits, output, error)) return output;
     EXPECT_EQ(output, "before") << source;
     return "ERROR " + std::to_string(error.position.line) + ":" + std::to_string(error.position.column) + " " +
            error.message;
@@ -394,7 +396,7 @@ TEST(FormatDate, SurvivesTruncatedCharacters) {
         std::string output;
         RenderError error;
         const bool rendered = templater::render(source, templater::Value::object(members, sorted, 1),
-                                                OutputFormat::text, {}, output, error);
+                                                OutputFormat::text, Dialect::handlebars, {}, output, error);
         // U+3000 is a space, which is trimmed.
         EXPECT_EQ(rendered ? output : error.message, date.size() == 4 ? "1970" : "the date is not valid");
     }
@@ -499,7 +501,8 @@ TEST(Render, ReportsWhichLimit) {
     const auto kind = [&source](const RenderLimits &limits) {
         std::string output;
         RenderError error;
-        EXPECT_FALSE(templater::render(source, Data().root(), OutputFormat::html, limits, output, error));
+        EXPECT_FALSE(
+            templater::render(source, Data().root(), OutputFormat::html, Dialect::handlebars, limits, output, error));
         return error.kind;
     };
     RenderLimits limits;
@@ -512,6 +515,118 @@ TEST(Render, ReportsWhichLimit) {
     limits.max_output = 0;
     ASSERT_TRUE(source.parse("a", template_error));
     EXPECT_EQ(kind(limits), RenderError::Kind::output);
+}
+
+// The output in each dialect, joined by " | ".
+std::string in_both(std::string_view source, std::string_view json) {
+    return rendered(source, json) + " | " +
+           rendered(source, json, OutputFormat::html, {}, Dialect::sendgrid);
+}
+
+TEST(SendGrid, AnEmptyObjectIsFalse) {
+    const std::string_view source = "{{#if o}}y{{else}}n{{/if}}{{#unless o}}u{{/unless}}{{#with o}}w{{/with}}"
+                                    "{{#o}}s{{/o}}{{^o}}i{{/o}}{{#and o 1}}a{{/and}}{{#or o 0}}r{{/or}}"
+                                    "{{insert o 'd'}}{{#if x includeZero=o}}z{{/if}}";
+    EXPECT_EQ(in_both(source, R"({"o":{},"x":0})"), "ywsarz | nuid");
+    EXPECT_EQ(in_both(source, R"({"o":{"k":1},"x":0})"), "ywsarz | ywsarz");
+    // Only an object: the other values are as before.
+    EXPECT_EQ(in_both("{{#if a}}a{{/if}}{{#if b}}b{{/if}}{{#if c}}c{{/if}}{{#if d}}d{{/if}}",
+                      R"({"a":[],"b":"","c":0,"d":[0]})"),
+              "d | d");
+    EXPECT_EQ(in_both("{{#each o}}e{{else}}n{{/each}}", R"({"o":{}})"), "n | n");
+}
+
+TEST(SendGrid, LengthCountsUtf16CodeUnits) {
+    EXPECT_EQ(in_both("{{length b}} {{b.length}} {{length a}}", R"({"a":[1,2],"b":"a\u20ac\ud83d\ude00"})"),
+              "3 3 2 | 4 4 2");
+}
+
+TEST(SendGrid, EqualsComparesDecimalsOrElseText) {
+    const struct {
+        std::string_view a, b;
+        bool handlebars, sendgrid;
+    } cases[] = {
+        {"3", "\"3\"", true, true},
+        {"3", "\"3.0\"", true, true},
+        {"\"1\"", "\"1.0\"", false, true},
+        {"\"1e3\"", "1000", true, true},
+        {"\".5\"", "\"0.50\"", false, true},
+        {"\"-0\"", "0", true, true},
+        {"\"+5\"", "5", true, true},
+        {"0.1", "\"0.1\"", true, true},
+        {"9007199254740993", "9007199254740992", true, false},
+        {"3", "\" 3 \"", true, false},
+        {"255", "\"0xFf\"", true, false},
+        {"0", "\"\"", true, false},
+        {"1", "true", true, false},
+        {"true", "\"true\"", false, true},
+        {"null", "\"\"", false, true},
+        {"null", "null", true, true},
+        {"[1,2]", "\"1,2\"", false, true},
+        {"{}", "\"\"", false, true},
+        {"{}", "{}", false, true},
+        {"\"a\"", "\"a\"", true, true},
+        {"\"a\"", "\"A\"", false, false},
+        // Exponents beyond 2^40 are text.
+        {"\"1e99999999999999999999\"", "\"1e99999999999999999998\"", false, false},
+        {"\"1e1099511627776\"", "\"10e1099511627775\"", false, true},
+        {"\"1e1099511627777\"", "\"10e1099511627776\"", false, false},
+    };
+    for (const auto &c : cases) {
+        const std::string json = "{\"a\":" + std::string(c.a) + ",\"b\":" + std::string(c.b) + "}";
+        const auto both = [](bool x, bool y) {
+            return std::string(x ? "true" : "false") + " | " + (y ? "true" : "false");
+        };
+        EXPECT_EQ(in_both("{{equals a b}}", json), both(c.handlebars, c.sendgrid)) << json;
+        EXPECT_EQ(in_both("{{equals b a}}", json), both(c.handlebars, c.sendgrid)) << json;
+        EXPECT_EQ(in_both("{{notEquals a b}}", json), both(!c.handlebars, !c.sendgrid)) << json;
+    }
+    EXPECT_EQ(in_both("{{equals x null}}{{equals x ''}}", "{}"), "truefalse | truetrue");
+}
+
+TEST(SendGrid, ComparisonsAreDecimalOrElseBetweenStrings) {
+    const struct {
+        std::string_view a, b, handlebars, sendgrid; // less and greater
+    } cases[] = {
+        {"\"10\"", "\"9\"", "true false", "false true"},
+        {"\"10\"", "9", "false true", "false true"},
+        {"\"1.5\"", "\"1.50\"", "true false", "false false"},
+        {"\"-1\"", "\"-2\"", "true false", "false true"},
+        {"\"-0.001\"", "\"0\"", "true false", "true false"},
+        {"\"1e999\"", "1", "false true", "false true"},
+        {"9007199254740993", "9007199254740992", "false false", "false true"},
+        {"\"a\"", "\"b\"", "true false", "true false"},
+        {"\"a\"", "1", "false false", "false false"},
+        {"\"Infinity\"", "0", "false true", "false false"},
+        {"null", "1", "true false", "false false"},
+        {"false", "true", "true false", "false false"},
+        {"[1]", "2", "false false", "false false"},
+        {"\"\\ud83d\\ude00\"", "\"\\uff5e\"", "true false", "true false"},
+    };
+    for (const auto &c : cases) {
+        const std::string json = "{\"a\":" + std::string(c.a) + ",\"b\":" + std::string(c.b) + "}";
+        EXPECT_EQ(in_both("{{lessThan a b}} {{greaterThan a b}}", json),
+                  std::string(c.handlebars) + " | " + std::string(c.sendgrid))
+            << json;
+    }
+}
+
+TEST(SendGrid, FormatDateReadsSmallNumbersAsSeconds) {
+    const auto both = [](std::string_view date) {
+        return in_both("{{formatDate d 'YYYY-MM-DD HH:mm:ss'}}", "{\"d\":" + std::string(date) + "}");
+    };
+    EXPECT_EQ(both("1709611629"), "1970-01-20 18:53:31 | 2024-03-05 04:07:09");
+    EXPECT_EQ(both("1709611629.5"), "1970-01-20 18:53:31 | 2024-03-05 04:07:09");
+    EXPECT_EQ(both("1709611629123"), "2024-03-05 04:07:09 | 2024-03-05 04:07:09");
+    EXPECT_EQ(both("-1"), "1969-12-31 23:59:59 | 1969-12-31 23:59:59");
+    EXPECT_EQ(both("99999999999"), "1973-03-03 09:46:39 | 5138-11-16 09:46:39");
+    EXPECT_EQ(both("-99999999999"), "1966-10-31 14:13:20 | ERROR 1:3 the date is out of range");
+    EXPECT_EQ(both("100000000000"), "1973-03-03 09:46:40 | 1973-03-03 09:46:40");
+    // A numeric string is not a time.
+    EXPECT_EQ(both("\"1709611629123\""), "2024-03-05 04:07:09 | ERROR 1:3 the date is not valid");
+    EXPECT_EQ(both("\"2024\""), "1970-01-01 00:00:02 | ERROR 1:3 the date is not valid");
+    EXPECT_EQ(both("\"2024-03-05T04:07:09Z\""), "2024-03-05 04:07:09 | 2024-03-05 04:07:09");
+    EXPECT_EQ(both("null"), " | ");
 }
 
 TEST(Render, RendersTheDeepestNesting) {

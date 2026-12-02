@@ -46,10 +46,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t siz
     const std::size_t sorted[] = {0, 1, 2};
     const templater::Value data = templater::Value::object(members, sorted, 3);
 
-    std::string output;
-    templater::RenderError error;
-    if (!templater::render(formatting(), data, templater::OutputFormat::text, {}, output, error)) {
-        if (error.kind != templater::RenderError::Kind::helper) __builtin_trap();
+    for (const templater::Dialect dialect : {templater::Dialect::handlebars, templater::Dialect::sendgrid}) {
+        std::string output;
+        templater::RenderError error;
+        if (!templater::render(formatting(), data, templater::OutputFormat::text, dialect, {}, output, error)) {
+            if (error.kind != templater::RenderError::Kind::helper) __builtin_trap();
+        }
     }
     return 0;
 }

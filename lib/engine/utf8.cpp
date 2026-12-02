@@ -49,6 +49,13 @@ std::size_t count(std::string_view text) {
         text.begin(), text.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
 }
 
+std::size_t count_utf16(std::string_view text) {
+    // A character beyond U+FFFF, which takes two, has four bytes.
+    return count(text) + static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) {
+               return static_cast<unsigned char>(c) >= 0xF0;
+           }));
+}
+
 std::size_t space_at(std::string_view text, std::size_t at) {
     const unsigned a = byte_at(text, at);
     if (a < 0x80) return a == ' ' || (a >= '\t' && a <= '\r') ? 1 : 0;

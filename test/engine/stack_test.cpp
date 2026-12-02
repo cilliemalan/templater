@@ -44,7 +44,7 @@ void *run(void *argument) {
     if (!data.parse(R"({"a":{"a":1},"l":[1]})", data_error)) return nullptr;
     std::string output;
     templater::RenderError render_error;
-    job.rendered = templater::render(parsed, data.root(), templater::OutputFormat::html, templater::RenderLimits{},
+    job.rendered = templater::render(parsed, data.root(), templater::OutputFormat::html, templater::Dialect::handlebars, templater::RenderLimits{},
                                      output, render_error);
     return nullptr;
 }

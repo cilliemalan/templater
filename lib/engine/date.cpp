@@ -15,6 +15,8 @@ constexpr std::int64_t ms_per_minute = 60'000;
 constexpr std::int64_t ms_per_day = 86'400'000;
 constexpr std::int64_t min_time = -62'167'219'200'000; // 0000-01-01T00:00:00.000Z
 constexpr std::int64_t max_time = 253'402'300'799'999; // 9999-12-31T23:59:59.999Z
+// In the sendgrid dialect, smaller Unix times are seconds.
+constexpr double first_milliseconds = 100'000'000'000;
 
 constexpr std::string_view months[] = {"January", "February", "March",     "April",   "May",      "June",
                                        "July",    "August",   "September", "October", "November", "December"};
@@ -135,10 +137,16 @@ bool from_number(double number, std::int64_t &time) {
     return true;
 }
 
-bool parse_date(const Value &date, std::int64_t &time) {
-    if (date.kind() == Value::Kind::number) return from_number(date.as_number(), time);
+bool parse_date(const Value &date, Dialect dialect, std::int64_t &time) {
+    const bool sendgrid = dialect == Dialect::sendgrid;
+    if (date.kind() == Value::Kind::number) {
+        const double number = date.as_number();
+        if (sendgrid && std::abs(number) < first_milliseconds) return from_number(number * 1000, time);
+        return from_number(number, time);
+    }
     if (date.kind() != Value::Kind::string) return false;
     std::string_view text = date.as_string();
+    if (sendgrid) return parse_iso(text, time);
     while (const std::size_t n = utf8::space_at(text, 0)) text.remove_prefix(n);
     while (const std::size_t n = utf8::space_before(text, text.size())) text.remove_suffix(n);
 
@@ -171,14 +179,15 @@ void print_number(int value, std::size_t width, std::string &out) {
 
 } // namespace
 
-const char *format_date(const Value &date, const Value &format, const Value &offset, std::string &out) {
+const char *format_date(const Value &date, const Value &format, const Value &offset, Dialect dialect,
+                        std::string &out) {
     const auto absent = [](const Value &value) {
         return value.kind() == Value::Kind::missing || value.kind() == Value::Kind::null ||
                (value.kind() == Value::Kind::string && value.size() == 0);
     };
     if (absent(date)) return nullptr;
     std::int64_t time = 0;
-    if (!parse_date(date, time)) return "the date is not valid";
+    if (!parse_date(date, dialect, time)) return "the date is not valid";
     int minutes = 0;
     if (!absent(offset)) {
         if (offset.kind() != Value::Kind::string) return "the offset is not valid";

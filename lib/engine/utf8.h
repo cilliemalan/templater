@@ -11,6 +11,9 @@ std::size_t find_invalid(std::string_view text);
 // The number of code points in valid UTF-8.
 std::size_t count(std::string_view text);
 
+// The number of UTF-16 code units in valid UTF-8.
+std::size_t count_utf16(std::string_view text);
+
 // The number of bytes in the whitespace character (as JavaScript's \s) that
 // begins at `at`, which may be the end. 0 if there is none. Never more than
 // there are, even in text that is not valid UTF-8.

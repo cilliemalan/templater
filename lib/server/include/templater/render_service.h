@@ -43,7 +43,7 @@ Reply guarded(const std::function<Reply()> &answer);
 std::string_view status_line(int status);
 
 // Answers POST /render, given its whole body: the JSON envelope with exactly
-// one of `hash` or `template`, and optionally `format` and `data`. No I/O
+// one of `hash` or `template`, and optionally `format`, `dialect` and `data`. No I/O
 // besides the cache's. Single-threaded.
 class RenderService {
 public:

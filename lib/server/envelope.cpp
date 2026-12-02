@@ -198,6 +198,7 @@ private:
         if (decoded == "hash") return &envelope_.hash;
         if (decoded == "template") return &envelope_.template_;
         if (decoded == "format") return &envelope_.format;
+        if (decoded == "dialect") return &envelope_.dialect;
         if (decoded == "data") return &envelope_.data;
         return nullptr;
     }

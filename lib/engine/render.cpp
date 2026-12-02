@@ -5,6 +5,7 @@
 #include "utf8.h"
 
 #include <charconv>
+#include <optional>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -27,8 +28,10 @@ Value count_of(std::size_t count) { return Value::number(static_cast<double>(cou
 // be nested.
 class Interpreter {
 public:
-    Interpreter(const Template &source, const Value &data, OutputFormat format, const RenderLimits &limits)
-        : limits_(limits), html_(format == OutputFormat::html), data_(data), this_(data), depths_{data},
+    Interpreter(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
+                const RenderLimits &limits)
+        : limits_(limits), html_(format == OutputFormat::html), sendgrid_(dialect == Dialect::sendgrid),
+          dialect_(dialect), data_(data), this_(data), depths_{data},
           slots_(source.slot_count()) {}
 
     std::string run(const Statement *root) {
@@ -124,6 +127,26 @@ private:
         }
     }
 
+    // --- Values
+
+    // In the sendgrid dialect, an empty object is false too.
+    bool truthy(const Value &value) const {
+        if (sendgrid_ && value.kind() == Value::Kind::object) return value.size() != 0;
+        return value.truthy();
+    }
+
+    // The text that a value prints, counting the work.
+    std::string_view text_of(const Value &value, std::string &buffer) {
+        if (value.kind() == Value::Kind::string) {
+            reads(value);
+            return value.as_string();
+        }
+        buffer.clear();
+        reads(value.print(buffer) * value_cost);
+        reads(buffer.size());
+        return buffer;
+    }
+
     // --- Statements
 
     void statements(const Statement *statement) {
@@ -169,10 +192,10 @@ private:
         case Helper::unless: {
             step();
             const Value value = evaluate(*call.arguments);
-            bool condition = value.truthy();
+            bool condition = truthy(value);
             for (const HashArgument *hash = call.hash; hash != nullptr; hash = hash->next) {
                 // includeZero is the only one.
-                const bool include_zero = evaluate(*hash->value).truthy();
+                const bool include_zero = truthy(evaluate(*hash->value));
                 if (include_zero && value.kind() == Value::Kind::number) condition = true;
             }
             if (condition != (call.helper == Helper::if_)) return false;
@@ -185,13 +208,13 @@ private:
         case Helper::with: {
             step();
             const Value value = evaluate(*call.arguments);
-            if (!value.truthy()) return false;
+            if (!truthy(value)) return false;
             set_slots(clause, value, Value());
             body(clause, value);
             return true;
         }
         default:
-            if (!evaluate(call).truthy()) return false;
+            if (!truthy(evaluate(call))) return false;
             break;
         }
         statements(clause.body);
@@ -202,7 +225,7 @@ private:
     bool section(const Clause &clause) {
         const Value value = evaluate(*clause.subject);
         if (value.kind() == Value::Kind::array) return loop(clause, value);
-        if (!value.truthy()) return false;
+        if (!truthy(value)) return false;
         // As in Handlebars: only a loop supplies block parameters.
         set_slots(clause, Value(), Value());
         if (value.kind() == Value::Kind::boolean) {
@@ -307,7 +330,8 @@ private:
         if (value.kind() == Value::Kind::array) return count_of(value.size());
         if (value.kind() != Value::Kind::string) return count_of(0);
         reads(value);
-        return count_of(utf8::count(value.as_string()));
+        // In the sendgrid dialect, UTF-16 code units, as JavaScript and .NET count.
+        return count_of(sendgrid_ ? utf8::count_utf16(value.as_string()) : utf8::count(value.as_string()));
     }
 
     Value call(const Call &node) {
@@ -315,7 +339,7 @@ private:
             // All are evaluated, as arguments are in Handlebars.
             bool all = true, any = false;
             for (const Expression *argument = node.arguments; argument != nullptr; argument = argument->next) {
-                const bool truthy = evaluate(*argument).truthy();
+                const bool truthy = this->truthy(evaluate(*argument));
                 all = all && truthy;
                 any = any || truthy;
             }
@@ -332,20 +356,49 @@ private:
         switch (node.helper) {
         case Helper::equals:
         case Helper::not_equals:
-            reads(a);
-            reads(b);
-            return Value::boolean(loosely_equal(a, b) == (node.helper == Helper::equals));
+            return Value::boolean(equal(a, b) == (node.helper == Helper::equals));
         case Helper::greater_than:
         case Helper::less_than:
-            reads(a);
-            reads(b);
-            return Value::boolean(node.helper == Helper::less_than ? less_than(a, b) : less_than(b, a));
+            return Value::boolean(node.helper == Helper::less_than ? ordered(a, b) : ordered(b, a));
         case Helper::lookup: return lookup(a, b);
         case Helper::length: return length(a);
         case Helper::insert: return insert(a, b);
         case Helper::format_date: return date(a, b, arguments[2]);
         default: return {}; // the rest are blocks only
         }
+    }
+
+    // Numbers and numeric strings by their decimal values, other values by the
+    // text they print in the sendgrid dialect. JavaScript's == otherwise.
+    bool equal(const Value &a, const Value &b) {
+        if (!sendgrid_) {
+            reads(a);
+            reads(b);
+            return loosely_equal(a, b);
+        }
+        const std::string_view x = text_of(a, scratch_), y = text_of(b, other_scratch_);
+        if (is_scalar_text(a) && is_scalar_text(b)) {
+            if (const std::optional<int> order = decimal_order(x, y)) return *order == 0;
+        }
+        return x == y;
+    }
+
+    // a < b. Numbers and numeric strings by their decimal values, or else two
+    // strings as text, in the sendgrid dialect. JavaScript's < otherwise.
+    bool ordered(const Value &a, const Value &b) {
+        if (!sendgrid_) {
+            reads(a);
+            reads(b);
+            return less_than(a, b);
+        }
+        if (!is_scalar_text(a) || !is_scalar_text(b)) return false;
+        const std::string_view x = text_of(a, scratch_), y = text_of(b, other_scratch_);
+        if (const std::optional<int> order = decimal_order(x, y)) return *order < 0;
+        return a.kind() == Value::Kind::string && b.kind() == Value::Kind::string && text_less_than(x, y);
+    }
+
+    static bool is_scalar_text(const Value &value) {
+        return value.kind() == Value::Kind::number || value.kind() == Value::Kind::string;
     }
 
     Value lookup(const Value &value, const Value &key) {
@@ -361,9 +414,10 @@ private:
         }
     }
 
-    static Value insert(const Value &value, const Value &otherwise) {
+    Value insert(const Value &value, const Value &otherwise) const {
         const bool empty = value.kind() == Value::Kind::missing || value.kind() == Value::Kind::null ||
-                           ((value.kind() == Value::Kind::string || value.kind() == Value::Kind::array) &&
+                           ((value.kind() == Value::Kind::string || value.kind() == Value::Kind::array ||
+                             (sendgrid_ && value.kind() == Value::Kind::object)) &&
                             value.size() == 0);
         if (!empty) return value;
         constexpr std::string_view prefix("default=");
@@ -377,7 +431,7 @@ private:
         reads(date);
         reads(format);
         std::string text;
-        if (const char *const error = format_date(date, format, offset, text)) {
+        if (const char *const error = format_date(date, format, offset, dialect_, text)) {
             fail(RenderError::Kind::helper, error);
         }
         reads(text.size());
@@ -403,6 +457,8 @@ private:
 
     const RenderLimits &limits_;
     const bool html_;
+    const bool sendgrid_;
+    const Dialect dialect_;
     const Value data_;
     std::uint64_t steps_ = 0;
     std::size_t unchecked_ = 0; // steps, or as much work, since the clock was read
@@ -415,16 +471,17 @@ private:
 
     std::string out_;
     std::string scratch_;
+    std::string other_scratch_; // for the second of two values
     std::vector<std::vector<char>> texts_; // produced by helpers, and in use
     std::size_t texts_size_ = 0;
 };
 
 } // namespace
 
-bool render(const Template &source, const Value &data, OutputFormat format, const RenderLimits &limits,
-            std::string &output, RenderError &error) {
+bool render(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
+            const RenderLimits &limits, std::string &output, RenderError &error) {
     try {
-        output = Interpreter(source, data, format, limits).run(source.root());
+        output = Interpreter(source, data, format, dialect, limits).run(source.root());
         return true;
     } catch (const Failure &failure) {
         error.kind = failure.kind;

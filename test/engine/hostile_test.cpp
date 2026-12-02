@@ -71,7 +71,7 @@ std::string attempt(std::string source, std::string_view json = "{}") {
     limits.deadline = render_start + deadline;
     std::string result;
     RenderError error;
-    if (!templater::render(parsed, data.root(), OutputFormat::html, limits, result, error)) {
+    if (!templater::render(parsed, data.root(), OutputFormat::html, templater::Dialect::handlebars, limits, result, error)) {
         constexpr const char *kinds[] = {"HELPER", "STEPS", "OUTPUT", "DEADLINE"};
         result = kinds[static_cast<int>(error.kind)];
     }

@@ -15,6 +15,13 @@ enum class OutputFormat : std::uint8_t {
     text, // escapes nothing
 };
 
+// Where the language's behaviour differs between template engines, which one
+// to follow. Chosen for each render: a parsed template serves every dialect.
+enum class Dialect : std::uint8_t {
+    handlebars, // handlebars.js
+    sendgrid,   // SendGrid's dynamic templates. See docs/research/sendgrid-dialect.md
+};
+
 struct RenderLimits {
     // One step for every AST node evaluated, loop iteration and output chunk.
     // The same template and data always take the same number.
@@ -36,7 +43,7 @@ struct RenderError {
 
 // Renders a template. On failure, returns false, sets `error` and leaves
 // `output` unchanged. `output` is otherwise replaced.
-bool render(const Template &source, const Value &data, OutputFormat format, const RenderLimits &limits,
-            std::string &output, RenderError &error);
+bool render(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
+            const RenderLimits &limits, std::string &output, RenderError &error);
 
 } // namespace templater

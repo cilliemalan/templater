@@ -74,6 +74,21 @@ TEST_F(RenderServiceTest, RendersASuppliedTemplateAndCachesIt) {
     EXPECT_EQ(again.hash, reply.hash);
 }
 
+TEST_F(RenderServiceTest, TheDialectIsChosenForEachRender) {
+    const std::string source = "{{#if o}}y{{else}}n{{/if}}";
+    const Reply first = render(R"({"template": "{{#if o}}y{{else}}n{{/if}}", "data": {"o": {}}})");
+    EXPECT_EQ(first.status, 200) << first.body;
+    EXPECT_EQ(first.body, "y");
+
+    // The one parsed template serves both.
+    const std::string by_hash = R"({"hash": ")" + template_hash(source) + R"(", "data": {"o": {}}, "dialect": )";
+    EXPECT_EQ(render(by_hash + R"("sendgrid"})").body, "n");
+    EXPECT_EQ(render(by_hash + R"("handlebars"})").body, "y");
+    EXPECT_EQ(render(by_hash + R"("sendgrid"})").body, "n");
+    EXPECT_EQ(cache_->stats().entries, 1u);
+    EXPECT_EQ(cache_->stats().hits, 3u);
+}
+
 TEST_F(RenderServiceTest, HashMissSupplyThenHashHit) {
     const std::string source = "{{#each this}}[{{this}}]{{/each}}";
     const std::string hash = template_hash(source);
@@ -165,6 +180,8 @@ TEST_F(RenderServiceTest, RefusesMalformedRequests) {
              R"({"template": "x", "hash": "x"})", R"({"template": 1})", R"({"template": null})",
              R"({"template": "x", "format": "pdf"})", R"({"template": "x", "format": 1})",
              R"({"template": "x", "format": null})", R"({"hash": 1})", R"({"template": "x", "data": "\x"})",
+             R"({"template": "x", "dialect": "SendGrid"})", R"({"template": "x", "dialect": "handlebars.js"})",
+             R"({"template": "x", "dialect": null})", R"({"template": "x", "dialect": 1})",
          }) {
         expect_error(render(body), 400, "invalid_request");
     }

@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -121,9 +123,79 @@ double to_number(const Value &value) {
     return nan;
 }
 
-// In the order of UTF-16 code units, which is the order of bytes except that
-// characters beyond U+FFFF come before U+E000 to U+FFFF.
-bool string_less_than(std::string_view a, std::string_view b) {
+// The exact value of a decimal numeral: 0.digits × 10^exponent, with no
+// leading or trailing zeros in the digits. No digits for zero.
+struct Decimal {
+    bool negative = false;
+    std::string digits;
+    std::int64_t exponent = 0;
+};
+
+std::optional<Decimal> parse_decimal(std::string_view text) {
+    Decimal result;
+    std::size_t at = 0;
+    if (at < text.size() && (text[at] == '-' || text[at] == '+')) result.negative = text[at++] == '-';
+    std::int64_t point = 0; // digits before the decimal point, less leading zeros
+    std::size_t digits = 0;
+    for (; at < text.size() && is_digit(text[at]); ++at, ++digits) {
+        if (result.digits.empty() && text[at] == '0') continue;
+        result.digits += text[at];
+        ++point;
+    }
+    if (at < text.size() && text[at] == '.') {
+        for (++at; at < text.size() && is_digit(text[at]); ++at, ++digits) {
+            if (result.digits.empty() && text[at] == '0') {
+                --point;
+                continue;
+            }
+            result.digits += text[at];
+        }
+    }
+    if (digits == 0) return std::nullopt;
+    if (at < text.size() && (text[at] == 'e' || text[at] == 'E')) {
+        ++at;
+        const bool small = at < text.size() && text[at] == '-';
+        if (at < text.size() && (small || text[at] == '+')) ++at;
+        if (at == text.size() || !is_digit(text[at])) return std::nullopt;
+        std::int64_t exponent = 0;
+        for (; at < text.size() && is_digit(text[at]); ++at) {
+            exponent = exponent * 10 + (text[at] - '0');
+            // Not a number that anyone means, and could not be told apart.
+            if (exponent > std::int64_t{1} << 40) return std::nullopt;
+        }
+        point += small ? -exponent : exponent;
+    }
+    if (at != text.size()) return std::nullopt;
+    while (!result.digits.empty() && result.digits.back() == '0') result.digits.pop_back();
+    if (result.digits.empty()) {
+        result.negative = false; // -0 is 0
+    } else {
+        result.exponent = point;
+    }
+    return result;
+}
+
+} // namespace
+
+std::optional<int> decimal_order(std::string_view a, std::string_view b) {
+    const std::optional<Decimal> x = parse_decimal(a);
+    if (!x) return std::nullopt;
+    const std::optional<Decimal> y = parse_decimal(b);
+    if (!y) return std::nullopt;
+    if (x->negative != y->negative) return x->negative ? -1 : 1;
+    const int sign = x->negative ? -1 : 1;
+    // Compare magnitudes.
+    if (x->digits.empty() || y->digits.empty()) {
+        return sign * ((x->digits.empty() ? 0 : 1) - (y->digits.empty() ? 0 : 1));
+    }
+    if (x->exponent != y->exponent) return sign * (x->exponent < y->exponent ? -1 : 1);
+    const int order = x->digits.compare(y->digits);
+    return sign * (order < 0 ? -1 : order > 0 ? 1 : 0);
+}
+
+// The order of bytes, except that characters beyond U+FFFF come before U+E000
+// to U+FFFF.
+bool text_less_than(std::string_view a, std::string_view b) {
     const auto found = std::mismatch(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(std::min(a.size(), b.size())),
                                      b.begin());
     if (found.first == a.end() || found.second == b.end()) return a.size() < b.size();
@@ -132,6 +204,8 @@ bool string_less_than(std::string_view a, std::string_view b) {
     if (x >= 0xEE && y >= 0xEE && (x >= 0xF0) != (y >= 0xF0)) return x > y;
     return x < y;
 }
+
+namespace {
 
 bool is_empty(const Value &value) {
     return value.kind() == Value::Kind::missing || value.kind() == Value::Kind::null;
@@ -155,7 +229,7 @@ bool loosely_equal(const Value &a, const Value &b) {
 
 bool less_than(const Value &a, const Value &b) {
     if (a.kind() == Value::Kind::string && b.kind() == Value::Kind::string) {
-        return string_less_than(a.as_string(), b.as_string());
+        return text_less_than(a.as_string(), b.as_string());
     }
     return to_number(a) < to_number(b);
 }

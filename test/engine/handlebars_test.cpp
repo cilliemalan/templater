@@ -73,7 +73,7 @@ std::string outcome(const std::string &source, std::string_view json) {
     if (!data.parse(json, data_error)) return "DATA " + data_error.message;
     std::string output;
     templater::RenderError error;
-    if (templater::render(parsed, data.root(), templater::OutputFormat::html, {}, output, error)) return output;
+    if (templater::render(parsed, data.root(), templater::OutputFormat::html, templater::Dialect::handlebars, {}, output, error)) return output;
     return "ERROR " + error.message;
 }
 

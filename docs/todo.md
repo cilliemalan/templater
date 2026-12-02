@@ -16,7 +16,7 @@ Breaking changes are fine, but a request without the new members renders exactly
 
 ## 1. A `sendgrid` dialect
 
-- [ ] Find out what SendGrid does for each difference below, from its documentation and, where that is silent, by
+- [x] Find out what SendGrid does for each difference below, from its documentation and, where that is silent, by
   sending test templates. Record the findings in `docs/research/sendgrid-dialect.md`. Where SendGrid behaves as
   handlebars.js does, drop the difference.
   - Truthiness of `{}`: false in SendGrid (as Remailer documents it), true in handlebars.js.
@@ -26,11 +26,13 @@ Breaking changes are fine, but a request without the new members renders exactly
     text.
   - `length` of a string: UTF-16 code units (SendGrid runs on JavaScript), against code points here.
   - Anything else that turns up, such as `greaterThan` and `lessThan` on numeric strings.
-- [ ] Request member `dialect`: `"handlebars"` (the default) or `"sendgrid"`. Any other value is
+- [x] Request member `dialect`: `"handlebars"` (the default) or `"sendgrid"`. Any other value is
   `400 invalid_request`.
-- [ ] Implement each confirmed difference in the engine behind the dialect.
-- [ ] Tests for each difference in both dialects. The handlebars.js spec cases still pass in the default dialect.
-- [ ] An ADR for the dialect: why it exists, and why it is chosen per request.
+- [x] Implement each confirmed difference in the engine behind the dialect.
+- [x] Tests for each difference in both dialects. The handlebars.js spec cases still pass in the default dialect.
+- [x] An ADR for the dialect: why it exists, and why it is chosen per request.
+- [ ] Confirm the findings marked *unconfirmed* in `docs/research/sendgrid-dialect.md` by sending its test templates
+  through SendGrid (this needs an account), and change the dialect where SendGrid differs.
 
 ## 2. A problem report
 

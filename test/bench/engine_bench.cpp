@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
         std::string output;
         templater::RenderError error;
         const double render = time(seconds, [&] {
-            if (!templater::render(parsed, data.root(), templater::OutputFormat::html, limits, output, error)) {
+            if (!templater::render(parsed, data.root(), templater::OutputFormat::html, templater::Dialect::handlebars, limits, output, error)) {
                 fail("render: " + error.message);
             }
         });
@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
         while (low + 1 < high) {
             limits.max_steps = low + (high - low) / 2;
             std::string ignored;
-            (templater::render(parsed, data.root(), templater::OutputFormat::html, limits, ignored, error) ? high
+            (templater::render(parsed, data.root(), templater::OutputFormat::html, templater::Dialect::handlebars, limits, ignored, error) ? high
                                                                                                           : low) =
                 limits.max_steps;
         }

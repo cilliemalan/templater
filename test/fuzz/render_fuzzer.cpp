@@ -25,16 +25,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t siz
     templater::RenderLimits limits;
     limits.max_steps = 20'000;
     limits.max_output = 1 << 16;
-    std::string outputs[2];
-    bool rendered[2];
-    for (const templater::OutputFormat format : {templater::OutputFormat::html, templater::OutputFormat::text}) {
-        const auto i = static_cast<std::size_t>(format);
-        std::string &output = outputs[i];
-        templater::RenderError error;
-        rendered[i] = templater::render(parsed, data.root(), format, limits, output, error);
-        if (rendered[i] ? output.size() > limits.max_output : !output.empty()) __builtin_trap();
+    for (const templater::Dialect dialect : {templater::Dialect::handlebars, templater::Dialect::sendgrid}) {
+        std::string outputs[2];
+        bool rendered[2];
+        for (const templater::OutputFormat format : {templater::OutputFormat::html, templater::OutputFormat::text}) {
+            const auto i = static_cast<std::size_t>(format);
+            std::string &output = outputs[i];
+            templater::RenderError error;
+            rendered[i] = templater::render(parsed, data.root(), format, dialect, limits, output, error);
+            if (rendered[i] ? output.size() > limits.max_output : !output.empty()) __builtin_trap();
+        }
+        // Escaping never removes anything, and never fails what would succeed.
+        if (rendered[0] && (!rendered[1] || outputs[0].size() < outputs[1].size())) __builtin_trap();
     }
-    // Escaping never removes anything, and never fails what would succeed.
-    if (rendered[0] && (!rendered[1] || outputs[0].size() < outputs[1].size())) __builtin_trap();
     return 0;
 }
