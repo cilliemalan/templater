@@ -10,7 +10,7 @@ limits so that no template or request can take the server down.
 
 ```sh
 docker build -t templater .
-docker run --read-only -v templater-cache:/cache -p 3000:3000 templater
+docker run --read-only -p 3000:3000 templater
 ```
 
 Then render a template:
@@ -77,11 +77,8 @@ and `fuzz` do.
 
 ### Run
 
-The default cache directory is `/cache`, so point it somewhere writable:
-
 ```sh
-mkdir -p /tmp/templater-cache
-TEMPLATER_CACHE_DIR=/tmp/templater-cache build/templater
+build/templater
 curl -i localhost:3000/render -d '{"template": "Hello {{name}}!", "data": {"name": "world"}}'
 ```
 
@@ -96,8 +93,8 @@ curl -i localhost:3000/render -d '{"template": "Hello {{name}}!", "data": {"name
 - `configure-refuses-non-linux` checks that other platforms are refused.
 
 `test/docker-test.sh` builds the image for amd64 and arm64, checks their
-sizes, then runs the native one read-only, as non-root, with a volume for
-`/cache`: it must bind, render from the cache, and exit 0 on SIGTERM.
+sizes, then runs the native one read-only, as non-root, with no volume: it must
+bind, render from the cache, and exit 0 on SIGTERM.
 
 The `fuzz` preset builds libFuzzer targets for the parser, the renderer,
 `formatDate` and the request body scanner. `ctest --preset fuzz` runs each for
@@ -158,7 +155,7 @@ curl localhost:3000/render -d '{"template": "Hello {{name}}!", "data": {"name": 
 
 The server computes the hash of every template it is sent and never trusts a
 client's. A template is cached once it parses, even if rendering it then
-fails. The cache is wiped on startup.
+fails. The cache is in memory and starts empty.
 
 Success is `200` with the output as `text/html; charset=utf-8` or
 `text/plain; charset=utf-8`, and a `Template-Hash` header. Errors are JSON:
@@ -184,7 +181,7 @@ known.
 | 413 | `template_too_large`, `data_too_large`, `json_too_deep` | Over the other limits |
 | 422 | `template_invalid` | The template does not parse |
 | 422 | `render_failed` | A helper failed, such as `formatDate` given an invalid date |
-| 422 | `step_limit`, `output_too_large`, `render_timeout` | The render went over a limit. `render_timeout` covers parsing and rendering together |
+| 422 | `step_limit`, `output_too_large`, `render_timeout` | The render went over a limit. `render_timeout` covers parsing and rendering together, or only rendering when the template is cached |
 | 500 | `internal_error` | The request failed unexpectedly. Only that request fails |
 | 503 | `out_of_memory` | The server ran out of memory for this request, with `Retry-After` |
 | 503 | `overloaded` | Request bodies being received, or replies not yet taken by slow clients, are over `TEMPLATER_MAX_BUFFERED_BODIES` or `TEMPLATER_MAX_BUFFERED_RESPONSES`, with `Retry-After`. When the body was not read, the connection is closed |
@@ -271,7 +268,6 @@ variable, or an invalid value, stops startup with an error naming it.
 | Variable | Default | |
 |---|---|---|
 | `TEMPLATER_LISTEN` | `0.0.0.0:3000` | Numeric address and port; IPv6 as `[::]:3000` |
-| `TEMPLATER_CACHE_DIR` | `/cache` | Directory for the template cache |
 | `TEMPLATER_TLS_CERT_FILE` | none | PEM certificate chain, the server's certificate first. Needs the key file |
 | `TEMPLATER_TLS_KEY_FILE` | none | PEM private key, unencrypted. Needs the certificate file |
 | `TEMPLATER_AUTH` | `none` | `none`, `key` or `client-cert`. `key` and `client-cert` need TLS |
@@ -284,13 +280,13 @@ variable, or an invalid value, stops startup with an error naming it.
 | `TEMPLATER_MAX_NESTING` | `64` | Blocks and subexpressions, counted together |
 | `TEMPLATER_MAX_JSON_NESTING` | `64` | Arrays and objects in the request body, the body included |
 | `TEMPLATER_MAX_STEPS` | `1000000` | Per render |
-| `TEMPLATER_RENDER_TIMEOUT` | `100ms` | Parse and render |
+| `TEMPLATER_RENDER_TIMEOUT` | `100ms` | Parse and render; only the render for a cached template |
 | `TEMPLATER_RECEIVE_TIMEOUT` | `30s` | For a request's body to arrive, from its headers |
 | `TEMPLATER_MAX_CONNECTIONS` | `1024` | More are closed on accept |
 | `TEMPLATER_MAX_BUFFERED_BODIES` | `256MiB` | Total of request bodies being received |
 | `TEMPLATER_MAX_BUFFERED_RESPONSES` | `256MiB` | Total of replies not yet taken by clients |
-| `TEMPLATER_CACHE_MAX_SIZE` | `1GiB` | Each file rounded up to 4 KiB |
-| `TEMPLATER_CACHE_MAX_ENTRIES` | `100000` | |
+| `TEMPLATER_CACHE_MAX_SIZE` | `256MiB` | Memory of the parsed templates, counted exactly |
+| `TEMPLATER_CACHE_MAX_ENTRIES` | `100000` | Templates in the cache |
 | `TEMPLATER_SHUTDOWN_GRACE` | `10s` | May be `0s` |
 | `TEMPLATER_LOG_REQUESTS` | `true` | `true` or `false` |
 
@@ -340,7 +336,7 @@ in every auth mode, and are not logged.
 | `templater_render_duration_seconds` | histogram | From a `/render` request's headers to its reply, aborted requests aside |
 | `templater_cache_hits_total`, `templater_cache_misses_total` | counter | Cache lookups by hash |
 | `templater_cache_evictions_total` | counter | Templates evicted to stay within the cache limits |
-| `templater_cache_bytes`, `templater_cache_entries` | gauge | The cache's size on disk (each file rounded up to 4 KiB) and its templates |
+| `templater_cache_bytes`, `templater_cache_entries` | gauge | The memory the cached templates hold, as counted against `TEMPLATER_CACHE_MAX_SIZE`, and their number |
 | `templater_connections` | gauge | Open connections |
 | `templater_buffered_request_bytes`, `templater_buffered_response_bytes` | gauge | What counts against `TEMPLATER_MAX_BUFFERED_BODIES` and `TEMPLATER_MAX_BUFFERED_RESPONSES` |
 
@@ -365,11 +361,11 @@ signal closes everything at once and exits 1.
 
 ### Docker image
 
-The image is built `FROM scratch` and holds only the static binary and an
-empty `/cache`. It runs as user and group `65532`, listens on port 3000 and
-needs no writable path but `/cache`, so it runs with a read-only root
-filesystem. The binary handles SIGTERM itself as PID 1, so no init is needed;
-keep `docker stop`'s timeout above `TEMPLATER_SHUTDOWN_GRACE`.
+The image is built `FROM scratch` and holds only the static binary. It runs
+as user and group `65532`, listens on port 3000 and needs no writable path or
+volume, so it runs with a read-only root filesystem. The binary handles
+SIGTERM itself as PID 1, so no init is needed; keep `docker stop`'s timeout
+above `TEMPLATER_SHUTDOWN_GRACE`.
 
 To build for both architectures:
 
@@ -381,12 +377,6 @@ The builder is Debian 13 with its static OpenSSL 3.5, and cross-compiles for
 the target architecture, so building for arm64 on amd64 (or the reverse)
 needs no emulation. Each image is under 15 MB.
 
-`/cache` must be on disk: a named volume, a host directory writable by
-`65532`, or an `emptyDir` without `medium: Memory` in Kubernetes. The cache
-relies on the OS page cache to keep hot templates in RAM and drop cold ones;
-on tmpfs every cached byte is memory the OS cannot drop, counted against the
-container's memory limit. Size the volume above `TEMPLATER_CACHE_MAX_SIZE`.
-
 `TEMPLATER_LISTEN` takes numeric addresses only. The binary is linked
 statically against glibc, whose name resolution would need shared libraries
 the image does not have.
@@ -396,27 +386,26 @@ the image does not have.
 A replica runs on one thread, so it uses one core, and is scaled by running
 more replicas behind any HTTP load balancer. Give each replica one CPU.
 
-- **Throughput.** One replica renders about 660 templates of 100 KB per second
-  by hash, and about 455 when the template is sent every time
+- **Throughput.** One replica renders about 1,700 templates of 100 KB per
+  second by hash, and about 770 when the template is sent every time
   ([docs/benchmarks.md](docs/benchmarks.md)). The cost of a render is close to
   proportional to the template's size. 1,000 renders/s of 100 KB templates
-  takes 2 replicas, and 3 to keep that rate with one down.
+  takes 1 replica, and 2 to keep that rate with one down.
 - **Connections.** Two connections keep a replica busy. More only add queueing:
   each request waits for the renders ahead of it. Spread clients' connections
   across replicas rather than opening many to one.
-- **Caches.** Every replica has its own cache, which it locks: replicas cannot
-  share a cache directory, and each needs its own volume. A template cached on
-  one replica is a `template_not_cached` miss on the others the first time,
-  which the hash-then-supply flow answers by sending it once per replica. Load
-  balancing that keeps a client on the same replica raises the hit rate, but
-  nothing depends on it.
+- **Caches.** Every replica has its own cache, in its own memory. A template
+  cached on one replica is a `template_not_cached` miss on the others the
+  first time, which the hash-then-supply flow answers by sending it once per
+  replica. Load balancing that keeps a client on the same replica raises the
+  hit rate, but nothing depends on it.
 - **Memory.** A replica's memory is bounded by its limits: request bodies
   being received (`TEMPLATER_MAX_BUFFERED_BODIES`), replies not yet taken
-  (`TEMPLATER_MAX_BUFFERED_RESPONSES`), and the one render in progress, which
-  holds its template, data, parsed template (about 6 times the template's
-  size) and output. With the defaults, set a memory limit of about 600 MiB, or
-  lower the buffer limits to fit a smaller one. The cache is on disk, and the
-  page cache that holds it is the OS's to drop.
+  (`TEMPLATER_MAX_BUFFERED_RESPONSES`), the template cache
+  (`TEMPLATER_CACHE_MAX_SIZE`), and the one render in progress, which holds
+  its template, data, parsed template (about 6 times the template's size) and
+  output. With the defaults, set a memory limit of about 850 MiB, or lower the
+  buffer and cache limits to fit a smaller one.
 - **Overload.** A replica over its buffer limits answers `503 overloaded`
   with `Retry-After`; a client can retry on another. Point readiness probes
   at `/healthz` with a timeout of a second or more.
@@ -537,9 +526,10 @@ A template may nest blocks and subexpressions `TEMPLATER_MAX_NESTING` deep.
 A render gets `TEMPLATER_MAX_STEPS` steps, where each tag evaluated and each
 piece of output costs a step, `TEMPLATER_MAX_OUTPUT_SIZE` bytes of output, and
 `TEMPLATER_RENDER_TIMEOUT` of wall-clock time for parsing and rendering
-together. Over any of them the render fails cleanly with `step_limit`,
-`output_too_large` or `render_timeout`, and no partial output is sent. A 1 MiB
-template of typical email markup takes about 370,000 steps and 13 ms (see
+together, or for rendering alone when the template is cached. Over any of them
+the render fails cleanly with `step_limit`, `output_too_large` or
+`render_timeout`, and no partial output is sent. A 1 MiB template of typical
+email markup takes about 370,000 steps and 14 ms to parse and render (see
 [docs/benchmarks.md](docs/benchmarks.md)).
 
 ### Differences from Handlebars

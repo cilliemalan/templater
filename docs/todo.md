@@ -63,9 +63,9 @@ Don't run long background tasks. Breaking changes are fine.
 
 ## 8. Documentation
 
-- [ ] ADR 0004: cache parsed templates in memory. Why the disk cache went (wiped on every start, so it only cost a volume), why ASTs despite about 6× their size (a parse is about 60% of a render), and why the page-cache argument lost.
-- [ ] ADR 0003: update its consequence: each replica's cache is memory, not disk.
-- [ ] README: the quick start without `-v`; the run instructions without a cache directory; "The cache is wiped on startup" becomes "the cache is in memory and starts empty"; the configuration table (no `TEMPLATER_CACHE_DIR`, 256 MiB, no 4 KiB rounding); the metrics table; the Docker section without `/cache` or the tmpfs warning; the memory guidance of about 850 MiB with the defaults (bodies + responses + cache + one render); `render_timeout` on a hit covers only the render; the throughput numbers from step 7.
-- [ ] `docs/security-review.md`: remove the cache-paths section and its findings, or mark them obsolete with the reason.
-- [ ] `GLOSSARY.md`: check that **Template cache** and **Cache miss** still fit.
-- [ ] Search the repository for `/cache`, `CACHE_DIR`, `page cache`, `disk` and `soak`, and fix what is left.
+- [x] ADR 0004: cache parsed templates in memory. Why the disk cache went (wiped on every start, so it only cost a volume), why ASTs despite about 6× their size (a parse is about 60% of a render), and why the page-cache argument lost.
+- [x] ADR 0003: update its consequence: each replica's cache is memory, not disk.
+- [x] README: the quick start without `-v`; the run instructions without a cache directory; "The cache is wiped on startup" becomes "the cache is in memory and starts empty"; the configuration table (no `TEMPLATER_CACHE_DIR`, 256 MiB, no 4 KiB rounding); the metrics table; the Docker section without `/cache` or the tmpfs warning; the memory guidance of about 850 MiB with the defaults (bodies + responses + cache + one render); `render_timeout` on a hit covers only the render; the throughput numbers from step 7.
+- [x] `docs/security-review.md`: remove the cache-paths section and its findings, or mark them obsolete with the reason.
+- [x] `GLOSSARY.md`: check that **Template cache** and **Cache miss** still fit.
+- [x] Search the repository for `/cache`, `CACHE_DIR`, `page cache`, `disk` and `soak`, and fix what is left.

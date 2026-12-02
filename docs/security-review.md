@@ -1,10 +1,9 @@
 # Security review
 
-A review of the finished code (December 2026) against the threat model in
-[todo.md](todo.md): clients are trusted and on a private network; template
-and data content is untrusted and must not exhaust memory, CPU or disk, or
-reach files, network or environment. The safety of rendered HTML is out of
-scope.
+A review of the finished code (December 2026) against the threat model:
+clients are trusted and on a private network; template and data content is
+untrusted and must not exhaust memory, CPU or disk, or reach files, network
+or environment. The safety of rendered HTML is out of scope.
 
 Each area lists what was checked, and the findings with how they were fixed.
 Every fix has a test.
@@ -35,38 +34,16 @@ Checked:
 
 No findings.
 
-## Cache paths
+## Cache paths (obsolete)
 
-Checked:
-
-- A hash reaches a path only after `valid_template_hash` (exactly 64 lowercase
-  hex characters), both from requests and in the cache itself. Names are
-  relative to a directory descriptor (`openat` and friends), opened with
-  `O_NOFOLLOW`, so a symlinked subdirectory or file is refused.
-- The startup wipe deletes only regular files whose names are ours, checked
-  with `fstatat(AT_SYMLINK_NOFOLLOW)`.
-- The exclusive `flock` keeps two processes off one directory.
-- A file's size is taken from the index, never from the file, and a file of
-  any other length is a miss.
-
-Findings:
-
-1. **A non-regular file could block the event loop.** `lookup` opened the
-   cache file with a blocking `open`, and a FIFO in its place would hang the
-   server. It now opens with `O_NONBLOCK` and reads only a regular file
-   (`ANonRegularFileIsAMissWithoutBlocking`).
-2. **Inserting could write through a hard link.** The temporary file was
-   opened with `O_TRUNC`, which truncates and overwrites whatever file a hard
-   link of that name points to. It is now unlinked first and created with
-   `O_EXCL` (`InsertNeverWritesThroughALinkedTemporaryFile`).
-3. **An existing subdirectory kept its permissions.** A subdirectory made by
-   someone else might be readable or writable by other users. It is now set
-   to `0700` at startup (`RestrictsTheSubdirectoryToItsOwner`).
-
-Findings 1 and 2 need write access to the cache directory, which an attacker
-under this threat model does not have. They are fixed as defence in depth.
-Templates read from the cache are not rehashed: anyone who can write there
-can already change what renders.
+This section reviewed the cache of template files on disk. That cache has
+since been replaced by one of parsed templates in memory
+([ADR 0004](adr/0004-cache-parsed-templates-in-memory.md)), so there are no
+cache paths, files or directory left to attack, and its three findings (a
+FIFO blocking the event loop, writing through a hard-linked temporary file,
+and a subdirectory's permissions) went with the code they were about. A hash
+still reaches the cache only after `valid_template_hash`, and the cache's
+memory is bounded by `TEMPLATER_CACHE_MAX_SIZE`, counted exactly.
 
 ## Authentication and TLS
 

@@ -29,7 +29,7 @@ A named operation, built into the service, that a template can invoke. Clients c
 _Avoid_: Extension, function, plugin
 
 **Template cache**:
-The bounded, disposable collection of templates the service currently holds. Losing a template from it is never an error in itself.
+The bounded, disposable collection of parsed templates the service currently holds in memory. Losing a template from it is never an error in itself.
 _Avoid_: Store, repository, registry
 
 **Cache miss**:

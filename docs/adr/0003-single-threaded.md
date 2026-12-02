@@ -8,4 +8,4 @@ Templater does network I/O, file I/O, parsing and rendering on a single event-lo
 
 ## Consequences
 
-Each replica has its own template cache, so a template is supplied once per replica and takes disk space in each.
+Each replica has its own template cache, so a template is supplied once per replica and takes memory in each.
