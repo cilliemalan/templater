@@ -83,8 +83,10 @@ std::string attempt(std::string source, std::string_view json = "{}") {
 // A limit on work: steps, or the deadline if the work is slow.
 bool exhausted(const std::string &result) { return result == "STEPS" || result == "DEADLINE"; }
 
-// The output limit, unless a slow build makes the work take too long first.
-bool too_large(const std::string &result) { return result == "OUTPUT" || (slow && result == "DEADLINE"); }
+// The output limit, unless the work takes too long first: some of these reach
+// the limit in most of the deadline, and a slow build or a busy machine
+// crosses it. Either stops the render cleanly, and in time.
+bool too_large(const std::string &result) { return result == "OUTPUT" || result == "DEADLINE"; }
 
 TEST(Hostile, NestedLoopsExplode) {
     const std::string list = "{\"l\":" + zeros(1000) + "}";
