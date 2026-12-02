@@ -97,6 +97,10 @@ there.
 
 ## To confirm by test sends
 
+[`sendgrid-dialect-check.sh`](sendgrid-dialect-check.sh) does these: `sendgrid` sends one email per case through
+SendGrid (it needs an API key and a verified sender), and `local` renders the same cases with a running Templater in
+both dialects, to compare against.
+
 1. `{{#if o}}` with `{"o": {}}`.
 2. `formatDate` of `1709611629`, `1709611629123` and `"1709611629123"`.
 3. `length` of `"a😀"`: 2 (code points), 3 (UTF-16) or 5 (bytes).

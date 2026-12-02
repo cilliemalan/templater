@@ -33,6 +33,9 @@ Breaking changes are fine, but a request without the new members renders exactly
 - [x] An ADR for the dialect: why it exists, and why it is chosen per request.
 - [ ] Confirm the findings marked *unconfirmed* in `docs/research/sendgrid-dialect.md` by sending its test templates
   through SendGrid (this needs an account), and change the dialect where SendGrid differs.
+  - [x] A script that sends the test templates through SendGrid, and renders them locally in both dialects to
+    compare: `docs/research/sendgrid-dialect-check.sh`.
+  - [ ] Run it with a SendGrid account, record the results, and change the dialect where SendGrid differs.
 
 ## 2. A problem report
 
