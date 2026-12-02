@@ -106,3 +106,19 @@ both dialects, to compare against.
 3. `length` of `"a😀"`: 2 (code points), 3 (UTF-16) or 5 (bytes).
 4. `equals` of `"1"` and `"1.0"`, `true` and `"true"`, `null` and `""`; `notEquals 3 "3"`.
 5. `greaterThan "10" "9"`, and `lessThan null 1`.
+
+### Results
+
+What `sendgrid-dialect-check.sh local` prints for each case today (checked 2026-12-02). Fill in the SendGrid column
+from the emails, which have no body when SendGrid failed the render. Where SendGrid differs from the `sendgrid`
+column, change the dialect and this document.
+
+| Case | `handlebars` | `sendgrid` | SendGrid |
+|---|---|---|---|
+| `if-empty-object` | `true` | `false` | *not yet sent* |
+| `formatDate-seconds` | `1970-01-20 18:53:31` | `2024-03-05 04:07:09` | *not yet sent* |
+| `formatDate-milliseconds` | `2024-03-05 04:07:09` | `2024-03-05 04:07:09` | *not yet sent* |
+| `formatDate-numeric-string` | `2024-03-05 04:07:09` | render fails (`the date is not valid`) | *not yet sent* |
+| `length` | `2` | `3` | *not yet sent* |
+| `equals` | `"1"="1.0":false true="true":false null="":false 3!="3":false` | `"1"="1.0":true true="true":true null="":true 3!="3":false` | *not yet sent* |
+| `ordering` | `"10">"9":false null<1:true` | `"10">"9":true null<1:false` | *not yet sent* |
