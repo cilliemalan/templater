@@ -58,8 +58,8 @@ Don't run long background tasks. Breaking changes are fine.
 
 ## 7. Measure
 
-- [ ] Rerun `build/engine_bench`, `test/bench/load-bench.sh` and `test/bench/replicas-bench.sh`, and replace their tables in `docs/benchmarks.md`.
-- [ ] Replace the "No AST cache" conclusion with the measured cost of a hit, and what a hit saves against a supplied template.
+- [x] Rerun `build/engine_bench`, `test/bench/load-bench.sh` and `test/bench/replicas-bench.sh`, and replace their tables in `docs/benchmarks.md`.
+- [x] Replace the "No AST cache" conclusion with the measured cost of a hit, and what a hit saves against a supplied template.
 
 ## 8. Documentation
 
