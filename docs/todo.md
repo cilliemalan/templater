@@ -28,6 +28,7 @@ Don't run long background tasks. Breaking changes are fine.
 - [ ] Drop the `Warn` callback if nothing uses it any more.
 - [ ] Link `cache` against `engine` in CMake.
 - [ ] Rewrite `test/cache/cache_test.cpp`: eviction order, both caps, the oversize template, re-inserting a present hash, hit and miss counts, bytes back to 0 after everything is evicted. Delete the tests for the lock, the wipe and foreign files.
+- [ ] Churn test, in place of the soak test: insert templates of mixed sizes, many times the caps, for a few seconds. Take glibc's `mallinfo2()` (`uordblks` plus `hblkhd`) before, during and after. The heap must stay within the byte cap plus a margin throughout, and return close to where it started once the cache is emptied. This catches memory that is freed but never returned to the OS, which LeakSanitizer does not. Skip it under ASan, whose allocator `mallinfo2()` does not measure.
 
 ## 3. Render service
 
