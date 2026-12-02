@@ -15,6 +15,16 @@ foreach(target IN ITEMS OpenSSL::Crypto OpenSSL::SSL)
         message(FATAL_ERROR "${target} must be a static library, but resolved to ${location}.")
     endif()
 endforeach()
+# Some distributions (Debian 13, for one) build libcrypto with zlib and zstd
+# compression, so the static library needs theirs. Archives contribute only
+# what is referenced, so linking them when OpenSSL does not use them is free.
+foreach(compression IN ITEMS z zstd)
+    find_library(TEMPLATER_LIB${compression} NAMES lib${compression}.a)
+    if(TEMPLATER_LIB${compression})
+        set_property(TARGET OpenSSL::Crypto APPEND PROPERTY
+            INTERFACE_LINK_LIBRARIES "${TEMPLATER_LIB${compression}}")
+    endif()
+endforeach()
 
 # uWebSockets and uSockets, with OpenSSL
 FetchContent_Declare(

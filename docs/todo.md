@@ -182,12 +182,12 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 
 ## 9. Docker image
 
-- [ ] Multi-stage Dockerfile: Debian 13 builder with its packaged static OpenSSL 3.5, then `scratch` with the binary, a numeric non-root user, and a writable `/cache` volume.
-- [ ] amd64 and arm64, each under 15 MB.
-- [ ] Check in the real scratch image that the bind works. uSockets calls `getaddrinfo`, which is fragile in static glibc, hence numeric addresses only.
-- [ ] Verify with a read-only root filesystem, as non-root, with SIGTERM as PID 1.
-- [ ] Document that `/cache` must be a disk volume: on tmpfs it is RAM the OS cannot drop.
-- [ ] Add `.dockerignore`.
+- [x] Multi-stage Dockerfile: Debian 13 builder with its packaged static OpenSSL 3.5, then `scratch` with the binary, a numeric non-root user, and a writable `/cache` volume.
+- [x] amd64 and arm64, each under 15 MB.
+- [x] Check in the real scratch image that the bind works. uSockets calls `getaddrinfo`, which is fragile in static glibc, hence numeric addresses only.
+- [x] Verify with a read-only root filesystem, as non-root, with SIGTERM as PID 1.
+- [x] Document that `/cache` must be a disk volume: on tmpfs it is RAM the OS cannot drop.
+- [x] Add `.dockerignore`.
 
 ## 10. Finish
 

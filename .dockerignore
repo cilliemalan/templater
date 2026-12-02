@@ -1,0 +1,9 @@
+# Only the sources reach the build context.
+*
+!CMakeLists.txt
+!CMakePresets.json
+!cmake/
+!lib/
+!src/
+!test/
+test/fuzz/corpus/

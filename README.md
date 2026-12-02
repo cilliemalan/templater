@@ -217,6 +217,33 @@ Logs are plain text on stdout, one line per event, each starting with the UTC
 time and a level. Anything untrusted in them is escaped, and template text,
 data, output and keys are never logged.
 
+## Docker
+
+The image is built `FROM scratch` and holds only the static binary and an
+empty `/cache`. It runs as user and group `65532`, listens on port 3000 and
+needs no writable path but `/cache`, so it runs with a read-only root
+filesystem. The binary handles SIGTERM itself as PID 1, so no init is needed;
+keep `docker stop`'s timeout above `TEMPLATER_SHUTDOWN_GRACE`.
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 -t templater .
+docker run --read-only -v templater-cache:/cache -p 3000:3000 templater
+```
+
+The builder is Debian 13 with its static OpenSSL 3.5, and cross-compiles for
+the target architecture, so building for arm64 on amd64 (or the reverse)
+needs no emulation. Each image is under 15 MB.
+
+`/cache` must be on disk: a named volume, a host directory writable by
+`65532`, or an `emptyDir` without `medium: Memory` in Kubernetes. The cache
+relies on the OS page cache to keep hot templates in RAM and drop cold ones;
+on tmpfs every cached byte is memory the OS cannot drop, counted against the
+container's memory limit. Size the volume above `TEMPLATER_CACHE_MAX_SIZE`.
+
+`TEMPLATER_LISTEN` takes numeric addresses only. The binary is linked
+statically against glibc, whose name resolution would need shared libraries
+the image does not have.
+
 ## Tests
 
 `ctest --preset release` (or `debug`, `sanitize`) runs everything:
@@ -226,6 +253,11 @@ data, output and keys are never logged.
   is skipped for a dynamic build.
 - `test/shutdown-test.sh binary` checks that signals shut the binary down.
 - `configure-refuses-non-linux` checks that other platforms are refused.
+
+`test/docker-test.sh` is run by hand, since it needs Docker with Buildx. It
+builds the image for amd64 and arm64, checks their sizes, then runs the
+native one read-only, as non-root, with a volume for `/cache`: it must bind,
+render from the cache, and exit 0 on SIGTERM.
 
 The `fuzz` preset builds libFuzzer targets for the parser, the renderer,
 `formatDate` and the request body scanner with clang, ASan and UBSan. `ctest --preset fuzz` runs each for
