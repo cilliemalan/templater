@@ -168,7 +168,8 @@ Memory for requests in flight is capped:
 
 Templates are Handlebars, with extra [helpers](#helpers) for comparisons, logic,
 defaults and dates.
-A template must be valid UTF-8. Anything the server does not support is a
+A template must be valid UTF-8. It can be any text: the server knows nothing of
+subjects, emails or test data. Anything the server does not support is a
 `template_invalid` error with a line and column, never silently ignored.
 
 ### Tags
@@ -191,7 +192,9 @@ on its line takes the whole line with it, as in Handlebars.
 The data is any JSON value. Inside a template:
 
 - `name`, `a.b.c`, `a.[odd key]` look up fields. A missing field is blank and
-  falsy, at any depth; a lookup never reaches anything but the data.
+  falsy, at any depth; a lookup never reaches anything but the data. There are
+  no built-in substitutions: a tag such as `{{{unsubscribe}}}` is an ordinary
+  field, blank unless the data has it.
 - `this` (or `.`) is the current context, `../` goes up one block, and
   `@root` is the data itself.
 - Arrays and strings have `.length`. A string's length counts Unicode code
@@ -227,7 +230,7 @@ condition onto a block.
 | Helper | Use | |
 |---|---|---|
 | `equals a b`, `notEquals a b` | inline, block, subexpression | JavaScript `==` on strings, numbers, booleans and null (`3` equals `"3"`). An array or object equals only itself. `notEquals` is always the opposite |
-| `greaterThan a b`, `lessThan a b` | inline, block, subexpression | JavaScript `>` and `<`. A comparison that is not numeric and not between two strings is false |
+| `greaterThan a b`, `lessThan a b` | inline, block, subexpression | JavaScript `>` and `<`, so two strings compare as text (`"10"` is less than `"9"`). A comparison that is not numeric and not between two strings is false |
 | `and a b ...`, `or a b ...` | inline, block, subexpression | Two or more arguments, giving `true` or `false` |
 | `length x` | inline, subexpression | Code points of a string, items of an array, otherwise 0 |
 | `insert x "default=text"` | inline, subexpression | `x`, or the text when `x` is missing, null, `""` or `[]`. `"text"` without `default=` works too |
