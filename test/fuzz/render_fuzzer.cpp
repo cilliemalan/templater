@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t size) {
     std::string_view input(reinterpret_cast<const char *>(bytes), size);
@@ -25,6 +26,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t siz
     templater::RenderLimits limits;
     limits.max_steps = 20'000;
     limits.max_output = 1 << 16;
+    limits.max_problems = 8;
     for (const templater::Dialect dialect : {templater::Dialect::handlebars, templater::Dialect::sendgrid}) {
         std::string outputs[2];
         bool rendered[2];
@@ -32,8 +34,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *bytes, std::size_t siz
             const auto i = static_cast<std::size_t>(format);
             std::string &output = outputs[i];
             templater::RenderError error;
-            rendered[i] = templater::render(parsed, data.root(), format, dialect, limits, output, error);
+            // Problems for html only, so that text renders without looking for them.
+            std::vector<templater::Problem> problems;
+            const bool html = format == templater::OutputFormat::html;
+            rendered[i] = templater::render(parsed, data.root(), format, dialect, limits, output, error,
+                                            html ? &problems : nullptr);
             if (rendered[i] ? output.size() > limits.max_output : !output.empty()) __builtin_trap();
+            if (problems.size() > limits.max_problems) __builtin_trap();
+            for (const templater::Problem &problem : problems) {
+                if (problem.name.size() > templater::max_problem_name) __builtin_trap();
+            }
         }
         // Escaping never removes anything, and never fails what would succeed.
         if (rendered[0] && (!rendered[1] || outputs[0].size() < outputs[1].size())) __builtin_trap();

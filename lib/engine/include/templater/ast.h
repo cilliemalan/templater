@@ -63,6 +63,9 @@ struct Path : Expression {
         std::uint32_t slot;
     };
     const Segment *segments = nullptr;
+    // The last name of the path as written, such as `zz` of `o.zz`, `this` or
+    // `index` of `@index`. For problem reports.
+    std::string_view name;
 };
 
 struct HashArgument {

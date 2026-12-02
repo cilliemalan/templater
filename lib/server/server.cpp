@@ -112,6 +112,7 @@ template <bool SSL> struct PendingRender {
     Clock::time_point start;
     std::string body;
     std::size_t received = 0; // bytes of body so far
+    bool json = false;        // the client accepts application/json
     bool done = false;        // answered: ignore whatever else arrives
     Reservation reservation;  // against the buffered bodies, covering body's capacity
     Receiving<SSL> *receiving; // while the body is arriving
@@ -347,6 +348,7 @@ public:
         }
         auto pending = std::make_shared<Pending>(buffered_bodies, receiving, res);
         pending->start = start;
+        pending->json = accepts_json(req->getHeader("accept"));
         if (!pending->reservation.resize(expected, config.max_buffered_bodies)) {
             send(res, overloaded("request bodies"), start, 0, true);
             return;
@@ -392,7 +394,7 @@ public:
         pending.body.append(chunk);
         if (!last) return;
         Reply reply = responses_full() ? overloaded("responses")
-                                       : guarded([&] { return service.render(pending.body); });
+                                       : guarded([&] { return service.render(pending.body, pending.json); });
         drop(pending);
         send(res, std::move(reply), pending.start, pending.received, false);
     }

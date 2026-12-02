@@ -8,12 +8,14 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
 using templater::Data;
 using templater::DataError;
 using templater::Dialect;
+using templater::Problem;
 using templater::OutputFormat;
 using templater::RenderError;
 using templater::RenderLimits;
@@ -639,6 +641,108 @@ TEST(Render, RendersTheDeepestNesting) {
     std::string calls = "1";
     for (int i = 0; i < 64; ++i) calls = "(or 0 " + calls + ")";
     EXPECT_EQ(rendered("{{or 0 " + calls + "}}"), "true");
+}
+
+// The problems of a render, as "code name" joined by ", ", after its output and
+// " | ".
+std::string problems(std::string_view source, std::string_view json = "{}", const RenderLimits &limits = {},
+                     Dialect dialect = Dialect::handlebars) {
+    Template parsed;
+    TemplateError template_error;
+    if (!parsed.parse(std::string(source), template_error)) return "PARSE " + template_error.message;
+    Data data;
+    DataError data_error;
+    if (!data.parse(json, data_error)) return "DATA " + data_error.message;
+    std::string output;
+    RenderError error;
+    std::vector<Problem> found{{Problem::Code::object_output, "stale"}};
+    if (!templater::render(parsed, data.root(), OutputFormat::html, dialect, limits, output, error, &found)) {
+        return "ERROR " + error.message;
+    }
+    std::string result = output + " |";
+    for (const Problem &problem : found) {
+        result += problem.code == Problem::Code::missing_value ? " missing_value " : " object_output ";
+        result += problem.name;
+    }
+    return result;
+}
+
+TEST(Problems, NoneForAGoodRender) {
+    EXPECT_EQ(problems("a{{b}}{{c.d}}{{l}}{{{b}}}", R"({"b":"x","c":{"d":0},"l":[1,2]})"), "ax01,2x |");
+    EXPECT_EQ(problems("{{n}}{{f}}{{s}}", R"({"n":null,"f":false,"s":""})"), "false |");
+}
+
+TEST(Problems, MissingValues) {
+    EXPECT_EQ(problems("{{zz}}"), " | missing_value zz");
+    EXPECT_EQ(problems("{{o.zz}}{{{o.p.q}}}", R"({"o":{"p":{}}})"), " | missing_value zz missing_value q");
+    EXPECT_EQ(problems("{{o.[a b]}}", R"({"o":{}})"), " | missing_value a b");
+    EXPECT_EQ(problems("{{../x}}{{@root.y}}"), " | missing_value x missing_value y");
+    EXPECT_EQ(problems("{{l.[5]}}{{l.length}}", R"({"l":[1]})"), "1 | missing_value 5");
+    EXPECT_EQ(problems("{{@index}}"), " | missing_value index");
+    EXPECT_EQ(problems("{{#with o}}{{../..}}{{/with}}", R"({"o":{"a":1}})"), " | missing_value ..");
+    EXPECT_EQ(problems("{{#each l as |x|}}{{x.a}}{{/each}}", R"({"l":[1]})"), " | missing_value a");
+}
+
+TEST(Problems, DistinctAndCapped) {
+    EXPECT_EQ(problems("{{zz}}{{zz}}{{o.zz}}{{o}}{{o}}", R"({"o":{}})"), " | missing_value zz object_output o");
+    RenderLimits limits;
+    limits.max_problems = 2;
+    EXPECT_EQ(problems("{{a}}{{b}}{{c}}{{a}}", "{}", limits), " | missing_value a missing_value b");
+    limits.max_problems = 0;
+    EXPECT_EQ(problems("{{a}}"), " | missing_value a");
+    EXPECT_EQ(problems("{{a}}", "{}", limits), " |");
+}
+
+TEST(Problems, LongNamesAreCutAtACharacter) {
+    const std::string name = std::string(127, 'a') + "\xC3\xA9" + "b";
+    const std::string result = problems("{{lookup this n}}", "{\"n\":\"" + name + "\"}");
+    EXPECT_EQ(result, " | missing_value " + std::string(127, 'a'));
+}
+
+TEST(Problems, ObjectOutput) {
+    EXPECT_EQ(problems("{{o}}", R"({"o":{"a":1}})"), " | object_output o");
+    EXPECT_EQ(problems("{{this}}", R"({"o":{"a":1}})"), " | object_output this");
+    EXPECT_EQ(problems("{{l}}", R"({"l":[{"a":1},2]})"), ",2 |");
+    EXPECT_EQ(problems("{{#each l}}{{this}}{{/each}}", R"({"l":[{"a":1},2]})"), "2 | object_output this");
+}
+
+TEST(Problems, InsideEach) {
+    EXPECT_EQ(problems("{{#each l}}{{name}}:{{zz}};{{/each}}", R"({"l":[{"name":"a"},{"name":"b","zz":1}]})"),
+              "a:;b:1; | missing_value zz");
+    EXPECT_EQ(problems("{{#each o}}{{@key}}={{this.v}} {{/each}}", R"({"o":{"a":{"v":1},"b":{}}})"),
+              "a=1 b=  | missing_value v");
+}
+
+TEST(Problems, InSubexpressions) {
+    EXPECT_EQ(problems("{{lookup o 'zz'}}{{lookup o 1}}{{lookup o k}}", R"({"o":{"a":1}})"),
+              " | missing_value zz missing_value 1 missing_value k");
+    EXPECT_EQ(problems("{{lookup (lookup o 'p') 'zz'}}", R"({"o":{"p":{}}})"), " | missing_value zz");
+    EXPECT_EQ(problems("{{lookup (lookup o 'zz') 'a'}}", R"({"o":{}})"), " | missing_value a");
+    EXPECT_EQ(problems("{{insert (lookup o 'zz') (lookup o 'yy')}}", R"({"o":{}})"), " | missing_value yy");
+    EXPECT_EQ(problems("{{insert o.zz o.yy}}", R"({"o":{}})"), " | missing_value yy");
+    EXPECT_EQ(problems("{{equals zz 1}}{{length zz}}{{and zz yy}}"), "false0false |");
+    EXPECT_EQ(problems("{{lookup o 'p'}}", R"({"o":{"p":{}}})"), " | object_output p");
+}
+
+TEST(Problems, ConditionsAndDefaultsMayTestMissingValues) {
+    EXPECT_EQ(problems("{{#if zz}}a{{else}}b{{/if}}{{#unless zz}}c{{/unless}}"), "bc |");
+    EXPECT_EQ(problems("{{#each zz}}a{{else}}b{{/each}}{{#with zz}}a{{/with}}{{#zz}}a{{/zz}}{{^zz}}c{{/zz}}"), "bc |");
+    EXPECT_EQ(problems("{{#if (equals zz 1)}}a{{/if}}{{#if (lookup o 'zz')}}a{{/if}}", R"({"o":{}})"), " |");
+    EXPECT_EQ(problems("{{insert zz 'default=x'}}{{insert zz 'y'}}"), "xy |");
+    // Behind a condition, a missing value is a problem only where it is output.
+    EXPECT_EQ(problems("{{#if a}}{{zz}}{{/if}}", R"({"a":false})"), " |");
+    EXPECT_EQ(problems("{{#if a}}{{zz}}{{/if}}", R"({"a":true})"), " | missing_value zz");
+    EXPECT_EQ(problems("{{#if zz}}{{else}}{{zz}}{{/if}}"), " | missing_value zz");
+}
+
+TEST(Problems, InTheSendGridDialect) {
+    EXPECT_EQ(problems("{{#if o}}a{{/if}}{{o}}{{zz}}", R"({"o":{}})", {}, Dialect::sendgrid),
+              " | object_output o missing_value zz");
+}
+
+TEST(Problems, NotWantedNotFound) {
+    // render() without a list is the same render.
+    EXPECT_EQ(rendered("{{zz}}{{o}}", R"({"o":{}})"), "");
 }
 
 } // namespace

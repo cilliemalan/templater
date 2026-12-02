@@ -10,6 +10,7 @@
 #include <chrono>
 #include <exception>
 #include <new>
+#include <vector>
 
 namespace templater {
 
@@ -19,6 +20,49 @@ constexpr std::string_view json_type = "application/json";
 
 std::string at_offset(std::string message, std::size_t offset) {
     return message + " at byte " + std::to_string(offset) + " of the body";
+}
+
+std::string_view problem_code(Problem::Code code) {
+    switch (code) {
+    case Problem::Code::missing_value:
+        return "missing_value";
+    case Problem::Code::object_output:
+        return "object_output";
+    }
+    return "unknown";
+}
+
+// ASCII only, as header tokens are.
+bool equal_ignoring_case(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+        if (lower(a[i]) != lower(b[i])) return false;
+    }
+    return true;
+}
+
+std::string_view trimmed(std::string_view text) {
+    const std::size_t begin = text.find_first_not_of(" \t");
+    if (begin == std::string_view::npos) return {};
+    return text.substr(begin, text.find_last_not_of(" \t") - begin + 1);
+}
+
+// Whether the parameters of a media range give it a quality of 0: q=0, 0.0
+// and so on.
+bool refused(std::string_view parameters) {
+    while (!parameters.empty()) {
+        const std::size_t semicolon = parameters.find(';');
+        const std::string_view parameter = trimmed(parameters.substr(0, semicolon));
+        parameters = semicolon == std::string_view::npos ? std::string_view() : parameters.substr(semicolon + 1);
+        const std::size_t equals = parameter.find('=');
+        if (equals == std::string_view::npos || !equal_ignoring_case(trimmed(parameter.substr(0, equals)), "q")) {
+            continue;
+        }
+        const std::string_view value = trimmed(parameter.substr(equals + 1));
+        return !value.empty() && value.find_first_not_of("0.") == std::string_view::npos;
+    }
+    return false;
 }
 
 std::string_view render_error_code(RenderError::Kind kind) {
@@ -36,6 +80,18 @@ std::string_view render_error_code(RenderError::Kind kind) {
 }
 
 } // namespace
+
+bool accepts_json(std::string_view accept) {
+    while (!accept.empty()) {
+        const std::size_t comma = accept.find(',');
+        const std::string_view range = accept.substr(0, comma);
+        accept = comma == std::string_view::npos ? std::string_view() : accept.substr(comma + 1);
+        const std::size_t semicolon = range.find(';');
+        if (!equal_ignoring_case(trimmed(range.substr(0, semicolon)), json_type)) continue;
+        if (semicolon == std::string_view::npos || !refused(range.substr(semicolon + 1))) return true;
+    }
+    return false;
+}
 
 std::string_view status_line(int status) {
     switch (status) {
@@ -90,7 +146,7 @@ Reply guarded(const std::function<Reply()> &answer) {
     }
 }
 
-Reply RenderService::render(std::string_view body) {
+Reply RenderService::render(std::string_view body, bool json) {
     const auto start = std::chrono::steady_clock::now();
 
     if (body.size() > config_.max_body) {
@@ -222,15 +278,32 @@ Reply RenderService::render(std::string_view body) {
     limits.deadline = deadline;
     Reply reply;
     RenderError render_error;
-    if (!templater::render(*cached, data.root(), format, dialect, limits, reply.body, render_error)) {
+    std::vector<Problem> problems;
+    if (!templater::render(*cached, data.root(), format, dialect, limits, reply.body, render_error,
+                           json ? &problems : nullptr)) {
         return fail(error_reply(422, render_error_code(render_error.kind), render_error.message,
                                 ErrorPosition{render_error.position.line, render_error.position.column}));
     }
     reply.status = 200;
-    reply.content_type = format == OutputFormat::html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8";
     reply.hash = hash;
     reply.template_bytes = template_bytes;
+    // The output alone: the limits apply to it, and not to the JSON around it.
     reply.output_bytes = reply.body.size();
+    if (!json) {
+        reply.content_type = format == OutputFormat::html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8";
+        return reply;
+    }
+    std::string out = "{\"output\":" + encode_json_string(reply.body) + ",\"problems\":[";
+    std::string().swap(reply.body);
+    for (std::size_t i = 0; i < problems.size(); ++i) {
+        if (i != 0) out += ',';
+        out += "{\"code\":\"";
+        out += problem_code(problems[i].code);
+        out += "\",\"name\":" + encode_json_string(problems[i].name) + "}";
+    }
+    out += "]}";
+    reply.body = std::move(out);
+    reply.content_type = json_type;
     return reply;
 }
 

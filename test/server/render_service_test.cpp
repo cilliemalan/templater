@@ -231,6 +231,60 @@ TEST_F(RenderServiceTest, EnforcesTheRenderLimits) {
                  "template_invalid");
 }
 
+TEST_F(RenderServiceTest, AnswersJsonWithProblemsWhenAsked) {
+    const std::string body = R"({"template": "<{{o.zz}}{{o}}{{#if yy}}{{/if}}{{#each l}}{{zz}}{{/each}}>\n", )"
+                             R"("data": {"o": {}, "l": [1, 2]}})";
+    const Reply json = service_->render(body, true);
+    EXPECT_EQ(json.status, 200) << json.body;
+    EXPECT_EQ(json.content_type, "application/json");
+    EXPECT_EQ(json.body, R"({"output":"<>\n","problems":[{"code":"missing_value","name":"zz"},)"
+                         R"({"code":"object_output","name":"o"}]})");
+    EXPECT_EQ(json.output_bytes, 3u);
+    EXPECT_EQ(json.hash, template_hash("<{{o.zz}}{{o}}{{#if yy}}{{/if}}{{#each l}}{{zz}}{{/each}}>\n"));
+    EXPECT_TRUE(json.error.empty());
+
+    const Reply clean = service_->render(R"({"template": "a\"b", "format": "text"})", true);
+    EXPECT_EQ(clean.body, R"({"output":"a\"b","problems":[]})");
+    EXPECT_EQ(clean.content_type, "application/json");
+
+    // Without it, as before.
+    const Reply plain = render(body);
+    EXPECT_EQ(plain.body, "<>\n");
+    EXPECT_EQ(plain.content_type, "text/html; charset=utf-8");
+
+    // Errors are as they always are.
+    expect_error(service_->render(R"({"template": "{{#if}}"})", true), 422, "template_invalid");
+}
+
+TEST_F(RenderServiceTest, OutputLimitsCountTheOutputNotTheJson) {
+    config_.max_output = 10;
+    open();
+    const Reply reply = service_->render(R"({"template": "\n\n\n\n\n\n\n\n\n\n", "format": "text"})", true);
+    EXPECT_EQ(reply.status, 200) << reply.body;
+    EXPECT_EQ(reply.body, R"({"output":"\n\n\n\n\n\n\n\n\n\n","problems":[]})");
+    EXPECT_EQ(reply.output_bytes, 10u);
+    expect_error(service_->render(R"({"template": "\n\n\n\n\n\n\n\n\n\n\n", "format": "text"})", true), 422,
+                 "output_too_large");
+}
+
+TEST(AcceptsJson, ReadsTheMediaRanges) {
+    using templater::accepts_json;
+    EXPECT_TRUE(accepts_json("application/json"));
+    EXPECT_TRUE(accepts_json("Application/JSON"));
+    EXPECT_TRUE(accepts_json("text/html, application/json;q=0.5"));
+    EXPECT_TRUE(accepts_json(" application/json ; charset=utf-8 ,text/plain"));
+    EXPECT_TRUE(accepts_json("application/json;q=0.001"));
+    EXPECT_FALSE(accepts_json(""));
+    EXPECT_FALSE(accepts_json("*/*"));
+    EXPECT_FALSE(accepts_json("application/*"));
+    EXPECT_FALSE(accepts_json("text/html"));
+    EXPECT_FALSE(accepts_json("application/jsonx"));
+    EXPECT_FALSE(accepts_json("application/problem+json"));
+    EXPECT_FALSE(accepts_json("application/json;q=0"));
+    EXPECT_FALSE(accepts_json("application/json; Q=0.000"));
+    EXPECT_TRUE(accepts_json("application/json;q=0, application/json"));
+}
+
 TEST_F(RenderServiceTest, TheDeadlineCoversParsing) {
     config_.render_timeout = std::chrono::milliseconds(0);
     open();

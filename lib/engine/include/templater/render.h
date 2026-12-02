@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace templater {
 
@@ -30,7 +31,27 @@ struct RenderLimits {
     std::size_t max_output = std::size_t{10} << 20;
     // A backstop, checked now and then.
     std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
+    // The most problems to report. Those after it are left out.
+    std::size_t max_problems = 100;
 };
+
+// Something about a render that is likely a mistake, though the render
+// succeeds. Reported, never enforced.
+struct Problem {
+    enum class Code : std::uint8_t {
+        missing_value, // an expression that is output resolves to nothing
+        object_output, // an expression that is output resolves to an object, which prints blank
+    };
+
+    Code code = Code::missing_value;
+    // The last name of the expression's path, such as `zz` of `o.zz`, or the
+    // key that `lookup` looked up. At most max_problem_name bytes.
+    std::string name;
+
+    friend bool operator==(const Problem &a, const Problem &b) { return a.code == b.code && a.name == b.name; }
+};
+
+constexpr std::size_t max_problem_name = 128;
 
 // Where and why a render failed.
 struct RenderError {
@@ -42,8 +63,11 @@ struct RenderError {
 };
 
 // Renders a template. On failure, returns false, sets `error` and leaves
-// `output` unchanged. `output` is otherwise replaced.
+// `output` unchanged. `output` is otherwise replaced. When `problems` is not
+// null, it is replaced with the distinct problems found, in the order found;
+// conditions may test missing values without a problem.
 bool render(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
-            const RenderLimits &limits, std::string &output, RenderError &error);
+            const RenderLimits &limits, std::string &output, RenderError &error,
+            std::vector<Problem> *problems = nullptr);
 
 } // namespace templater

@@ -56,6 +56,21 @@ TEST(Server, MissThenSupplyThenHitOnOneConnection) {
     for (const auto &line : server.lines()) EXPECT_EQ(line.find("Ann"), std::string::npos) << line;
 }
 
+TEST(Server, AnswersJsonWhenTheClientAcceptsIt) {
+    RunningServer server;
+    const std::string body = R"({"template": "Hi {{name}}{{zz}}", "data": {"name": "<Ann>"}})";
+    const Response json = round_trip(server.port(), post("/render", body, "Accept: text/html, application/json\r\n"));
+    EXPECT_EQ(json.status, 200) << json.body;
+    EXPECT_EQ(json.header("content-type"), "application/json");
+    EXPECT_EQ(json.header("template-hash"), template_hash("Hi {{name}}{{zz}}"));
+    EXPECT_EQ(json.body, R"({"output":"Hi &lt;Ann&gt;","problems":[{"code":"missing_value","name":"zz"}]})");
+
+    const Response plain = round_trip(server.port(), post("/render", body, "Accept: */*\r\n"));
+    EXPECT_EQ(plain.status, 200);
+    EXPECT_EQ(plain.header("content-type"), "text/html; charset=utf-8");
+    EXPECT_EQ(plain.body, "Hi &lt;Ann&gt;");
+}
+
 TEST(Server, AnswersEveryError) {
     templater::Config config;
     config.max_body = 1000;

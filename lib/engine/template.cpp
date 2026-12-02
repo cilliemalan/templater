@@ -672,6 +672,7 @@ private:
             Segment *const segment = make<Segment>();
             segment->name = token.kind == Token::Kind::string ? value.as_string() : token.text;
             node->segments = segment;
+            node->name = segment->name;
             if (helper_name != nullptr) *helper_name = true;
             block_param_allowed_ = true;
             return node;
@@ -697,9 +698,11 @@ private:
                 if (count > 0) fail(token_.begin, quoted(name) + " can only be at the start of a path");
                 scoped = true;
                 if (name == "..") ++node->depth;
+                node->name = name;
             } else {
                 Segment *const segment = make<Segment>();
                 segment->name = text_of(token_);
+                node->name = segment->name;
                 *tail = segment;
                 tail = &segment->next;
                 ++count;

@@ -29,8 +29,8 @@ Value count_of(std::size_t count) { return Value::number(static_cast<double>(cou
 class Interpreter {
 public:
     Interpreter(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
-                const RenderLimits &limits)
-        : limits_(limits), html_(format == OutputFormat::html), sendgrid_(dialect == Dialect::sendgrid),
+                const RenderLimits &limits, std::vector<Problem> *problems)
+        : limits_(limits), problems_(problems), html_(format == OutputFormat::html), sendgrid_(dialect == Dialect::sendgrid),
           dialect_(dialect), data_(data), this_(data), depths_{data},
           slots_(source.slot_count()) {}
 
@@ -127,6 +127,31 @@ private:
         }
     }
 
+    // --- Problems
+
+    void check(const Value &value) {
+        if (value.kind() == Value::Kind::missing) {
+            report(Problem::Code::missing_value);
+        } else if (value.kind() == Value::Kind::object) {
+            report(Problem::Code::object_output);
+        }
+    }
+
+    void report(Problem::Code code) {
+        if (problems_->size() >= limits_.max_problems) return;
+        std::string_view name = culprit_;
+        if (name.size() > max_problem_name) {
+            // Not in the middle of a character.
+            std::size_t size = max_problem_name;
+            while (size > 0 && (static_cast<unsigned char>(name[size]) & 0xC0) == 0x80) --size;
+            name = name.substr(0, size);
+        }
+        for (const Problem &problem : *problems_) {
+            if (problem.code == code && problem.name == name) return;
+        }
+        problems_->push_back({code, std::string(name)});
+    }
+
     // --- Values
 
     // In the sendgrid dialect, an empty object is false too.
@@ -163,7 +188,10 @@ private:
             }
             case Statement::Kind::output: {
                 const Output &node = *static_cast<const Output *>(statement);
-                output(evaluate(*node.expression), node.escape);
+                culprit_ = {};
+                const Value value = evaluate(*node.expression);
+                if (problems_ != nullptr) check(value);
+                output(value, node.escape);
                 break;
             }
             case Statement::Kind::block:
@@ -290,6 +318,7 @@ private:
             step();
             value = member(value, segment->name);
         }
+        culprit_ = node.name;
         return value;
     }
 
@@ -402,16 +431,21 @@ private:
     }
 
     Value lookup(const Value &value, const Value &key) {
-        if (value.kind() != Value::Kind::array && !value.truthy()) return value; // as in Handlebars
+        std::string_view name;
+        bool named = true;
         switch (key.kind()) {
-        case Value::Kind::string: return member(value, key.as_string());
+        case Value::Kind::string: name = key.as_string(); break;
         case Value::Kind::boolean:
         case Value::Kind::number:
-            scratch_.clear();
-            key.print(scratch_);
-            return member(value, scratch_);
-        default: return {};
+            culprit_buffer_.clear();
+            key.print(culprit_buffer_);
+            name = culprit_buffer_;
+            break;
+        default: named = false; break; // the key is the culprit, if anything is
         }
+        if (named) culprit_ = name;
+        if (value.kind() != Value::Kind::array && !value.truthy()) return value; // as in Handlebars
+        return named ? member(value, name) : Value();
     }
 
     Value insert(const Value &value, const Value &otherwise) const {
@@ -456,6 +490,11 @@ private:
     static constexpr std::size_t value_cost = 64;
 
     const RenderLimits &limits_;
+    std::vector<Problem> *const problems_; // null when not wanted
+    // The name of what was evaluated last, for problems: valid until the
+    // statement it is in is done.
+    std::string_view culprit_;
+    std::string culprit_buffer_;
     const bool html_;
     const bool sendgrid_;
     const Dialect dialect_;
@@ -479,9 +518,11 @@ private:
 } // namespace
 
 bool render(const Template &source, const Value &data, OutputFormat format, Dialect dialect,
-            const RenderLimits &limits, std::string &output, RenderError &error) {
+            const RenderLimits &limits, std::string &output, RenderError &error, std::vector<Problem> *problems) {
     try {
-        output = Interpreter(source, data, format, dialect, limits).run(source.root());
+        std::vector<Problem> found;
+        output = Interpreter(source, data, format, dialect, limits, problems ? &found : nullptr).run(source.root());
+        if (problems != nullptr) *problems = std::move(found);
         return true;
     } catch (const Failure &failure) {
         error.kind = failure.kind;

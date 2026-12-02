@@ -36,16 +36,16 @@ Breaking changes are fine, but a request without the new members renders exactly
 
 ## 2. A problem report
 
-- [ ] With `Accept: application/json`, a successful render answers `200` with
+- [x] With `Accept: application/json`, a successful render answers `200` with
   `{"output": "...", "problems": [{"code": "missing_value", "name": "zz"}]}`. Without it, the response stays as it is.
-- [ ] `missing_value`: an expression that is output resolves to nothing. Conditions (`if`, `unless`, `each`,
+- [x] `missing_value`: an expression that is output resolves to nothing. Conditions (`if`, `unless`, `each`,
   `with`, sections) may test missing values without a problem, and so may `insert` when it uses its default.
-- [ ] `object_output`: an expression that is output resolves to an object, which prints blank. An array prints its
+- [x] `object_output`: an expression that is output resolves to an object, which prints blank. An array prints its
   items joined by commas and is no problem.
-- [ ] `name` is the last segment of the path (`zz` for `o.zz`). Problems are distinct by code and name, and their
+- [x] `name` is the last segment of the path (`zz` for `o.zz`). Problems are distinct by code and name, and their
   number is capped.
-- [ ] Output limits count the output, not the JSON around it.
-- [ ] Tests, including a missing value inside `each`, in a subexpression, and behind a condition.
+- [x] Output limits count the output, not the JSON around it.
+- [x] Tests, including a missing value inside `each`, in a subexpression, and behind a condition.
 
 ## 3. Validation without rendering
 

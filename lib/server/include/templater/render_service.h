@@ -42,14 +42,19 @@ Reply guarded(const std::function<Reply()> &answer);
 // The HTTP reason phrase of a status that we send, such as "404 Not Found".
 std::string_view status_line(int status);
 
+// Whether an Accept header asks for application/json, which a render answers
+// with {"output": ..., "problems": [...]} rather than the output alone.
+bool accepts_json(std::string_view accept);
+
 // Answers POST /render, given its whole body: the JSON envelope with exactly
 // one of `hash` or `template`, and optionally `format`, `dialect` and `data`. No I/O
-// besides the cache's. Single-threaded.
+// besides the cache's. Single-threaded. With `json`, a successful render
+// answers the output and its problems as JSON.
 class RenderService {
 public:
     RenderService(const Config &config, TemplateCache &cache) : config_(config), cache_(cache) {}
 
-    Reply render(std::string_view body);
+    Reply render(std::string_view body, bool json = false);
 
 private:
     const Config &config_;
