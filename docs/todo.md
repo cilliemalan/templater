@@ -1,200 +1,70 @@
-# Templater: build plan
+# Templater: in-memory AST cache
 
-Each phase leaves something tested and usable. Work from top to bottom, and tick an item only when its tests pass. Terms are defined in [GLOSSARY.md](../GLOSSARY.md), and the major decisions are in [adr/](adr/).
+Replace the disk template cache with an in-memory LRU of parsed templates. Work from top to bottom, and tick an item only when its tests pass. Terms are defined in [GLOSSARY.md](../GLOSSARY.md), and the major decisions are in [adr/](adr/).
 
-Don't run long background tasks.
+Don't run long background tasks. Breaking changes are fine.
 
 **Fixed decisions**
 
-- Linux only. HTTP/1.1 only, no HTTP/2 or HTTP/3 ([ADR 0002](adr/0002-http-1.1-only-with-uwebsockets.md)).
-- Native C++17 interpreter ([ADR 0001](adr/0001-native-template-interpreter.md)).
-- Clients are trusted and on a private network. Template and data content is untrusted: it must not exhaust memory, CPU or disk, or reach files, network or environment. The safety of the rendered HTML is out of scope.
-- Single-threaded, scaled by replicas ([ADR 0003](adr/0003-single-threaded.md)).
-- Final image is `FROM scratch`, with one static binary.
+- No disk cache, and no option for one. The container needs no volume and runs with a read-only root filesystem.
+- The cache holds parsed `Template`s (AST and source together), never bare text. A hit skips the parse.
+- Bounded by `TEMPLATER_CACHE_MAX_SIZE` (default 256 MiB, counted exactly) and `TEMPLATER_CACHE_MAX_ENTRIES` (default 100,000), with LRU eviction on both.
+- `cache` depends on `engine`. The engine reports a template's memory; the cache never looks inside it.
+- Running out of memory still answers `503 out_of_memory` and leaves the cache alone.
+- `TEMPLATER_CACHE_DIR` is removed without a trace: an unknown variable like any other.
 
-## 1. Project foundation
+## 1. Engine: measure a template's memory
 
-- [x] Remove the Windows, macOS, Android and libuv branches from the CMake files. Fail configure on non-Linux.
-- [x] Add yyjson (pinned tag, `FetchContent`, static) and link static OpenSSL 3 (`libssl.a`, `libcrypto.a`) from the build system's packages.
-- [x] Split the library by responsibility: `engine` (no I/O), `cache`, `server`, `config`. Keep `src/main.cpp` thin.
-- [x] Turn on `-Wall -Wextra -Werror` for our code, not third-party code.
-- [x] Add CMake presets for release, debug, and ASan + UBSan.
-- [x] Keep `test/static-check.sh` passing.
+- [ ] Give `Template::Storage`'s `monotonic_buffer_resource` a counting upstream resource that records the bytes it hands out.
+- [ ] Add `Template::memory_bytes()`: the arena's chunks, plus `source.capacity()`, plus `sizeof(Storage)`.
+- [ ] Tests: an empty template, a text-only template and a tag-heavy template report sizes that grow with their content; the count matches what the upstream allocated.
 
-## 2. Template engine
+## 2. Cache: in-memory LRU of templates
 
-Pure functions: template bytes + data + format + limits → output or error. No network, disk or globals, except the steady clock for the deadline.
+- [ ] Rewrite `TemplateCache` to hold `Template`s in memory: an LRU list plus an index by hash. Remove the directory, lock, wipe, temporary files, `O_NOFOLLOW`, `disk_size` and `kBlockSize`.
+- [ ] An entry's size is `memory_bytes()` plus a fixed per-entry overhead for its hash, index slot and list node. `CacheLimits::max_bytes` and `CacheStats::bytes` count that.
+- [ ] `lookup(hash)` returns a `const Template *`, valid until the next `insert`, and makes it the most recently used. Document that lifetime.
+- [ ] `insert(hash, Template &&)` evicts by LRU on both caps. A hash already present only becomes the most recently used. A template bigger than the whole cache is not stored.
+- [ ] Drop the `Warn` callback if nothing uses it any more.
+- [ ] Link `cache` against `engine` in CMake.
+- [ ] Rewrite `test/cache/cache_test.cpp`: eviction order, both caps, the oversize template, re-inserting a present hash, hit and miss counts, bytes back to 0 after everything is evicted. Delete the tests for the lock, the wipe and foreign files.
 
-### Data values
+## 3. Render service
 
-- [x] Parse JSON with yyjson: strict RFC 8259, valid UTF-8 required. `data` may be any JSON type and defaults to `{}`.
-- [x] Duplicate keys: the last one wins. Object keys iterate in the order sent.
-- [x] Keep integers beyond 2^53 exact when printing.
-- [x] Value printing: numbers as JavaScript prints them (`1`, `0.1`, `1e+21`), booleans as words, strings as they are. Arrays print their items joined with commas, as in JavaScript (nested arrays flatten, null items are empty). Null, missing and **objects print blank**, including objects inside arrays.
-- [x] Truthiness (used everywhere): false, 0, `""`, null, missing and `[]` are falsy. Everything else is truthy.
+- [ ] Hash path: on a hit, render the cached `Template` without parsing; on a miss, answer `404 template_not_cached` as now.
+- [ ] Supplied template: hash it, then look it up. On a hit, render the cached `Template` and skip the parse; on a miss, parse, insert it once it parses (whether or not it renders), and render it.
+- [ ] Both lookups count in `templater_cache_hits_total` and `templater_cache_misses_total`.
+- [ ] Make sure nothing inserts into the cache while a cached `Template` is being rendered.
+- [ ] Tests in `render_service_test.cpp`: hash miss, supply, hash hit; supplying a cached template hits; a template that parses but fails to render is cached; one that fails to parse is not.
 
-### Parser
+## 4. Configuration, server and main
 
-- [x] Require valid UTF-8 template bytes. Report line and column on every error.
-- [x] The AST refers into the template buffer instead of copying text. Both belong to one render and are freed with it.
-- [x] Output tags: `{{x}}`, `{{{x}}}`, `{{&x}}`. Comments: `{{! }}`, `{{!-- --}}`. Escapes: `\{{`.
-- [x] Paths: dotted, `[segment]`, `this`, `../`, `@root`, `@index`, `@key`, `@first`, `@last`.
-- [x] Literals (string, number, boolean, null, undefined), hash arguments, subexpressions.
-- [x] Blocks: `if`, `unless`, `each`, `with`, plain `{{#x}}` sections, inverted `{{^x}}`, `else`, chained `else if` (and other helpers), block params (`as |item i|`).
-- [x] Whitespace: `~` control and standalone-line stripping.
-- [x] Parse errors for everything excluded: all partials (including inline), decorators, `log`, raw blocks. Also for unknown helpers and wrong argument counts. Never silently ignore.
-- [x] Enforce the nesting limit (64) for blocks and subexpressions during parsing, so no template can overflow the stack.
+- [ ] Remove `TEMPLATER_CACHE_DIR` and the cache directory from `config.h`, `config.cpp`, `server.cpp`, `main.cpp` and the test harness (`harness.h`, `tls_test.cpp`, `auth_test.cpp`, `shutdown-test.sh`, `load-bench.sh`).
+- [ ] Change the default `TEMPLATER_CACHE_MAX_SIZE` to 256 MiB. Keep `TEMPLATER_CACHE_MAX_ENTRIES` at 100,000.
+- [ ] `config_test.cpp`: `TEMPLATER_CACHE_DIR` is now rejected as unknown, and the new default.
+- [ ] `metrics.h`: `templater_cache_bytes` now means bytes in memory; update its help text.
 
-### Interpreter
+## 5. Docker image
 
-- [x] Evaluate paths. A missing path is empty. Lookups never reach anything but the data. Arrays and strings have `.length`, and strings count Unicode code points.
-- [x] A bare name without arguments reads a data field, even if it is also a helper name. With arguments it is the helper.
-- [x] Escaping: `html` escapes `& < > " ' `` ` `` =` exactly as Handlebars does for `{{ }}`. `text` escapes nothing. `{{{ }}}` and `{{& }}` never escape.
-- [x] Built-in `if` (with `includeZero=true`), `unless`, `each` (arrays and objects, with `else`), `with`, `lookup`.
-- [x] Deterministic step budget: every AST node evaluated and every output chunk costs steps. No charge by string length: the data and template size limits bound each operation.
-- [x] Output size limit, and a wall-clock deadline checked every few hundred steps as a backstop.
-- [x] Output goes to one buffer. Nothing partial escapes on failure.
+- [ ] Remove the `/cache` directory and `VOLUME /cache` from the `Dockerfile`.
+- [ ] `test/docker-test.sh`: run `--read-only` with no volume; it must still bind, render from the cache and exit 0 on SIGTERM.
+- [ ] `test/bench/compose.yaml`: remove the tmpfs for `/cache`.
 
-### Helpers
+## 6. Remove the soak test
 
-- [x] `equals` / `notEquals`: JavaScript `==` on primitives (`3` equals `"3"`). `notEquals` is always the exact negation. Define and test objects and arrays, which are never coerced.
-- [x] `greaterThan` / `lessThan`: JavaScript comparison on primitives. Non-numeric mismatches are false.
-- [x] `and` / `or`: two or more arguments, returning booleans.
-- [x] All six above work as blocks (with `else`) and as subexpressions.
-- [x] `length` (inline only): string code points or array items, otherwise 0.
-- [x] `insert` (inline only): accepts `"default=Customer"` and a plain `"Customer"`. The default is used for missing, null and empty values.
-- [x] `formatDate` (inline only):
-  - [x] Numbers and numeric strings are epoch **milliseconds**. Other strings are ISO 8601, UTC when they have no offset.
-  - [x] Optional offset argument: `Z`, `-0800` or `-08:00`. No named zones or DST. Default UTC.
-  - [x] Tokens: `YYYY YY MMMM MMM MM M DD D dddd ddd hh h HH H mm m ss s A ZZ Z`, plus `[literal]`. English names. Other characters print unchanged.
-  - [x] A missing date prints nothing. An invalid date or offset is a render error. Guard against out-of-range dates and integer overflow.
+- [ ] Delete `test/bench/soak.cpp` and `test/bench/soak.sh`, and the `soak` target in `test/CMakeLists.txt`.
+- [ ] Delete the soak section of `docs/benchmarks.md`, and every other mention of it.
 
-### Engine verification
+## 7. Measure
 
-- [x] Unit tests for every item above.
-- [x] Import the handlebars.js spec cases for supported features, test-time only. List each deliberate difference (for example, blank objects) with its reason. Known from the parser: standalone lines and `~` in `else if` chains and around the `else` of `{{^x}}` (Handlebars looks at the wrong branch), and `{{{x}}}}` is output followed by `}`. Known from the interpreter: 0 and `""` are falsy for `with` and sections too, strings have no indexes, objects print blank, a `null` context stays `null` inside nested blocks (Handlebars replaces it with `{}`), and `lookup` finds nothing for a key that is null, missing, an array or an object.
-- [x] libFuzzer targets for the parser, the renderer and `formatDate`, under ASan + UBSan.
-- [x] Hostile-template suite: nested `each` explosion, deep nesting, huge output, long-string comparisons in loops, pathological tags and whitespace. Each must hit a limit cleanly.
-- [x] Benchmark parse and render of 10 KB, 100 KB and 1 MiB templates. Record the numbers. They decide whether caching ASTs is ever worth it.
+- [ ] Rerun `build/engine_bench`, `test/bench/load-bench.sh` and `test/bench/replicas-bench.sh`, and replace their tables in `docs/benchmarks.md`.
+- [ ] Replace the "No AST cache" conclusion with the measured cost of a hit, and what a hit saves against a supplied template.
 
-## 3. Template cache
+## 8. Documentation
 
-Templates live on disk so process memory does not grow. The OS page cache decides what stays in RAM.
-
-- [x] SHA3-256 of the exact template bytes through OpenSSL EVP. Check published test vectors.
-- [x] Use a dedicated subdirectory of the configured directory, with files named by 64 lowercase hex characters. Open with `O_NOFOLLOW`.
-- [x] Take an exclusive lock on startup, and refuse to start if another process holds it.
-- [x] After locking, wipe the cache. Delete only regular files in that subdirectory matching our naming patterns (including temporary files).
-- [x] In-memory index only: hash, size and LRU position.
-- [x] Insert: write a temporary file, then rename. No `fsync`, since the cache is disposable. Inserting a hash that is already present only refreshes its LRU position.
-- [x] Lookup: plain `open` + `read`, no mmap. A missing, short or unreadable file drops the entry and counts as a cache miss.
-- [x] Validate hashes as exactly 64 hex characters before they get near a path.
-- [x] Evict by LRU on both caps: total bytes (each file rounded up to 4 KiB) and entry count.
-- [x] A failed write (for example, a full disk) is logged and never fails the render.
-- [x] Tests: eviction order, both caps, startup wipe leaves foreign files alone, locking.
-
-## 4. Configuration and logging
-
-- [x] Environment variables only, prefixed `TEMPLATER_`. An unknown `TEMPLATER_` variable or invalid value is a startup error naming it.
-- [x] Every limit is configurable. Defaults:
-
-  | Setting | Default |
-  |---|---|
-  | Address and port (numeric only) | `0.0.0.0:3000` |
-  | Template size | 1 MiB |
-  | Data size (bytes of JSON as sent) | 100 KiB |
-  | Request body | 8 MiB |
-  | Output size | 10 MiB |
-  | Block/subexpression nesting | 64 |
-  | JSON nesting | 64 |
-  | Steps per render | 1,000,000 |
-  | Wall clock per render (parse + render) | 100 ms |
-| Receiving a request body | 30 s |
-  | Connections | 1,024 |
-  | Buffered request bodies, total | 256 MiB |
-  | Buffered responses, total | 256 MiB |
-  | Cache bytes | 1 GiB |
-  | Cache entries | 100,000 |
-  | Shutdown grace period | 10 s |
-
-- [x] Reject limits that would make the parser's nesting bound unsafe for the main thread's stack size.
-- [x] Plain text logs on stdout, every line prefixed with the date and time (ISO 8601, UTC).
-- [x] Log startup, shutdown, warnings, and one line per request: status, error code, hash, sizes, duration. Request lines can be turned off.
-- [x] Never log template text, data, output or keys. Escape control characters in anything logged, so untrusted content cannot forge lines.
-
-## 5. Render endpoint (plain HTTP)
-
-- [x] Remove the hello-world route and its test. Add a catch-all route: uWebSockets drops the connection when nothing matches.
-- [x] `POST /render` with a JSON body holding **exactly one** of `hash` or `template`, plus optional `format` (`html` default, or `text`) and optional `data`. Ignore unknown fields in this envelope. (Fields a template references but the data lacks are blank, and data the template does not use is ignored.)
-- [x] Always compute the hash from the decoded template's UTF-8 bytes. Never trust a client's hash for a supplied template.
-- [x] Cache a supplied template once it parses, even if its render then fails. Never cache one that does not parse.
-- [x] Success: `200`, raw output as `text/html; charset=utf-8` or `text/plain; charset=utf-8`, with a `Template-Hash` header.
-- [x] Errors: `{"error": code, "message": ..., "line": n, "column": n}`, with line and column only where they apply.
-
-  | Status | When |
-  |---|---|
-  | 400 | Malformed request |
-  | 401 | Missing or wrong key, or no client certificate when one is required |
-  | 404 | `template_not_cached` (cache miss), or a different code for an unknown path |
-  | 405 | Wrong method |
-| 408 | Request body took too long to arrive |
-  | 413 | Template, data, body or JSON nesting over a limit |
-  | 422 | Template does not parse, render failed, or a render limit was exceeded |
-  | 503 | Overloaded, with `Retry-After` |
-
-- [x] Scan the body once **before** building the JSON document: enforce the nesting limit, and measure `data` as sent against the data limit. A value `[[],[],...]` expands many times over in memory, so do not build a document from anything outside the four known fields.
-- [x] Count body bytes as they arrive, including chunked bodies that have no `Content-Length`.
-- [x] Reject an oversized body early and close the connection.
-- [x] Log one line per request with `Logger::request`, and the cache's warnings through the `Logger`.
-- [x] End-to-end tests: cache miss then supply then hit, both formats, every error, keep-alive, chunked bodies, bodies split across many packets.
-
-## 6. Limits and overload
-
-- [x] Everything runs on the event-loop thread. Once a body is complete, parse, render and respond synchronously, with no queue.
-- [x] Apply the wall-clock deadline to template parsing as well as rendering. Calibrate the step budget and deadline from the phase 2 benchmark: a maximum-size legitimate template must fit comfortably.
-- [x] Register `onAborted` while a body is arriving, and drop the request's state when it fires.
-- [x] Enforce the connection cap with `filter`, and the body and response caps with `503`. Release every reservation on every path, including aborts.
-- [x] Count responses still unsent to slow clients against the response cap.
-- [x] One request at a time per connection, no pipelining. Clients wanting parallel renders open more connections. uWebSockets already closes a connection that sends a request while another is pending: test and document it.
-- [x] uWebSockets hard-codes a 10 s idle timeout and resets it as body bytes arrive. Accept and document it, and add our own total deadline for receiving a request.
-- [x] Catch allocation failure and exceptions around each request: fail that request only.
-- [x] Graceful shutdown on SIGTERM or SIGINT, with handlers installed explicitly because we run as PID 1: stop accepting, finish requests already arriving or being sent within the grace period, exit 0. A second signal exits immediately.
-- [x] Fix `Server::stop()` as needed. It currently closes every connection at once.
-- [x] Signal handlers only set a flag that an event-loop timer checks. `Loop::defer` takes a lock and is unsafe in a signal handler.
-- [x] Tests: aborts at every stage, overload, shutdown under load, and the hostile-template suite over HTTP. Other requests may be delayed by a deadline's length, but must succeed.
-
-## 7. TLS and authentication
-
-- [x] Build uSockets with OpenSSL (`LIBUS_USE_OPENSSL` instead of `LIBUS_NO_SSL`, and compile `crypto/sni_tree.cpp`). Run either `uWS::App` or `uWS::SSLApp` behind one interface.
-- [x] TLS 1.2 and 1.3, PEM cert and key files. Check at startup that they load and match. Rotation is a restart.
-- [x] `TEMPLATER_AUTH=none|key|client-cert`, exactly one mode. TLS is optional with `none` and **mandatory** otherwise: refuse to start without it.
-- [x] `key` mode: `Authorization: Bearer <key>`, checked before the body is read. Keys come from `TEMPLATER_KEYS_FILE`, one per line, so they can be rotated. Refuse to start if it is empty. Compare in constant time.
-- [x] `client-cert` mode: any certificate signed by the configured CA is accepted. Refuse to start without a CA. The handshake accepts clients without a certificate, and `/render` answers them 401, checked before the body is read. A certificate that fails verification still fails the handshake.
-- [x] **Security:** authorize a render only when the native `SSL` handle has a peer certificate **and** `SSL_get_verify_result` is `X509_V_OK`. The verify result alone is also OK when no certificate was sent.
-- [x] Turn TLS session resumption off on the native `SSL_CTX` (no cache, no tickets). Tested: with the uSockets defaults and a client CA, every client that tries to resume fails the handshake, because no session ID context is set.
-- [x] Test client-cert mode with: no certificate, wrong CA, expired, self-signed, wrong key usage, valid. Only the valid one may render. Without a certificate, `/render` is 401 while `/healthz` and `/metrics` work.
-- [x] Test that `key` and `client-cert` refuse plaintext, and every refused startup combination.
-
-## 8. Health and metrics
-
-- [x] `GET /healthz` and `GET /metrics` on the normal port. No separate listener.
-- [x] Both are open in every auth mode, needing neither a key nor a certificate.
-- [x] Prometheus text format: renders by result, cache hits, misses, evictions, bytes and entries, connections, and a latency histogram. No template content, data, or per-hash labels.
-- [x] Document that probes can be delayed while renders run, so probe timeouts should be a second or more.
-
-## 9. Docker image
-
-- [x] Multi-stage Dockerfile: Debian 13 builder with its packaged static OpenSSL 3.5, then `scratch` with the binary, a numeric non-root user, and a writable `/cache` volume.
-- [x] amd64 and arm64, each under 15 MB.
-- [x] Check in the real scratch image that the bind works. uSockets calls `getaddrinfo`, which is fragile in static glibc, hence numeric addresses only.
-- [x] Verify with a read-only root filesystem, as non-root, with SIGTERM as PID 1.
-- [x] Document that `/cache` must be a disk volume: on tmpfs it is RAM the OS cannot drop.
-- [x] Add `.dockerignore`.
-
-## 10. Finish
-
-- [x] CI: build, unit and end-to-end tests, ASan + UBSan, a short fuzz run, static check, image build and smoke test.
-- [x] Load benchmark over keep-alive connections: report throughput and latency for 100 KB templates per replica, and how many replicas 1,000 renders/s takes. Reported, not a pass/fail gate.
-- [x] Soak test: hours of mixed valid and hostile traffic with cache churn. Memory, file descriptors and disk use must stay flat.
-- [x] README: API with the hash-then-supply flow and a client example, template language and every difference from Handlebars, configuration reference, auth and TLS, Docker, scaling with replicas.
-- [x] Security review of the finished code: parser, cache paths, auth, limits. Findings and fixes in [security-review.md](security-review.md).
+- [ ] ADR 0004: cache parsed templates in memory. Why the disk cache went (wiped on every start, so it only cost a volume), why ASTs despite about 6× their size (a parse is about 60% of a render), and why the page-cache argument lost.
+- [ ] ADR 0003: update its consequence: each replica's cache is memory, not disk.
+- [ ] README: the quick start without `-v`; the run instructions without a cache directory; "The cache is wiped on startup" becomes "the cache is in memory and starts empty"; the configuration table (no `TEMPLATER_CACHE_DIR`, 256 MiB, no 4 KiB rounding); the metrics table; the Docker section without `/cache` or the tmpfs warning; the memory guidance of about 850 MiB with the defaults (bodies + responses + cache + one render); `render_timeout` on a hit covers only the render; the throughput numbers from step 7.
+- [ ] `docs/security-review.md`: remove the cache-paths section and its findings, or mark them obsolete with the reason.
+- [ ] `GLOSSARY.md`: check that **Template cache** and **Cache miss** still fit.
+- [ ] Search the repository for `/cache`, `CACHE_DIR`, `page cache`, `disk` and `soak`, and fix what is left.
