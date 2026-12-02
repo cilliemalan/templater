@@ -2,6 +2,8 @@
 
 Each phase leaves something tested and usable. Work from top to bottom, and tick an item only when its tests pass. Terms are defined in [GLOSSARY.md](../GLOSSARY.md), and the major decisions are in [adr/](adr/).
 
+Don't run long background tasks.
+
 **Fixed decisions**
 
 - Linux only. HTTP/1.1 only, no HTTP/2 or HTTP/3 ([ADR 0002](adr/0002-http-1.1-only-with-uwebsockets.md)).
