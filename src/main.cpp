@@ -4,7 +4,9 @@
 
 #include <unistd.h>
 
+#include <memory>
 #include <string>
+#include <system_error>
 
 int main() {
     templater::Logger log;
@@ -21,8 +23,14 @@ int main() {
              std::to_string(config.render_timeout.count()) + " ms per render, cache of " +
              std::to_string(config.cache_max_bytes) + " bytes in " + config.cache_directory);
 
-    templater::Server server;
-    const bool listening = server.run(config, [&](int port) {
+    std::unique_ptr<templater::Server> server;
+    try {
+        server = std::make_unique<templater::Server>(config, log);
+    } catch (const std::system_error &error) {
+        log.error(std::string("template cache: ") + error.what());
+        return 1;
+    }
+    const bool listening = server->run([&](int port) {
         if (port != 0) {
             log.info("listening on " + templater::endpoint(config.address, port));
         } else {

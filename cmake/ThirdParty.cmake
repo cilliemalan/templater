@@ -24,7 +24,8 @@ target_compile_definitions(usockets PUBLIC LIBUS_NO_SSL)
 
 add_library(uwebsockets INTERFACE)
 target_include_directories(uwebsockets SYSTEM INTERFACE "${uwebsockets_SOURCE_DIR}/src")
-target_compile_definitions(uwebsockets INTERFACE UWS_NO_ZLIB)
+# No "uWebSockets" header in responses.
+target_compile_definitions(uwebsockets INTERFACE UWS_NO_ZLIB UWS_HTTPRESPONSE_NO_WRITEMARK)
 target_link_libraries(uwebsockets INTERFACE usockets)
 
 # yyjson: always static, whatever BUILD_SHARED_LIBS says.

@@ -26,9 +26,70 @@ Pass `-DTEMPLATER_STATIC=OFF` to link it dynamically, as `sanitize` does.
 ## Run
 
 ```sh
-build/templater
-curl http://localhost:3000/
+mkdir -p /tmp/templater-cache
+TEMPLATER_CACHE_DIR=/tmp/templater-cache build/templater
+curl -i localhost:3000/render -d '{"template": "Hello {{name}}!", "data": {"name": "world"}}'
 ```
+
+## API
+
+`POST /render` takes a JSON object with **exactly one** of:
+
+- `template`: the template text, at most `TEMPLATER_MAX_TEMPLATE_SIZE` bytes
+  once decoded to UTF-8.
+- `hash`: the template hash of a template sent before: the SHA3-256 of its
+  UTF-8 bytes, as 64 lowercase hex characters.
+
+and optionally:
+
+- `format`: `html` (the default) escapes what `{{ }}` outputs; `text` escapes
+  nothing.
+- `data`: any JSON value, `{}` by default. Fields a template uses but the data
+  lacks are blank. At most `TEMPLATER_MAX_DATA_SIZE` bytes as sent.
+
+Other members are ignored, but must still be valid JSON. Arrays and objects
+may nest `TEMPLATER_MAX_JSON_NESTING` deep, the request body itself counting as
+one level.
+
+Send the hash first, and the template only when it is not cached:
+
+```sh
+hash=$(printf '%s' 'Hello {{name}}!' | openssl dgst -sha3-256 -r | cut -d' ' -f1)
+curl localhost:3000/render -d '{"hash": "'$hash'", "data": {"name": "world"}}'
+# 404 {"error":"template_not_cached",...}: send the template instead
+curl localhost:3000/render -d '{"template": "Hello {{name}}!", "data": {"name": "world"}}'
+```
+
+The server computes the hash of every template it is sent and never trusts a
+client's. A template is cached once it parses, even if rendering it then
+fails. The cache is wiped on startup.
+
+Success is `200` with the output as `text/html; charset=utf-8` or
+`text/plain; charset=utf-8`, and a `Template-Hash` header. Errors are JSON:
+
+```json
+{"error": "template_invalid", "message": "...", "line": 1, "column": 9}
+```
+
+with `line` and `column` (counting from 1, columns in code points) only for
+errors in a template. A `Template-Hash` header is sent whenever the hash is
+known.
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `invalid_request` | The body is not a JSON object in strict JSON and UTF-8, has both or neither of `template` and `hash`, or a member of the wrong type or value |
+| 400 | `invalid_hash` | `hash` is not 64 lowercase hex characters |
+| 404 | `template_not_cached` | The hash is not in the cache: send the template |
+| 404 | `not_found` | Any path but `/render` |
+| 405 | `method_not_allowed` | `/render` with a method other than `POST` |
+| 413 | `body_too_large` | The body is over `TEMPLATER_MAX_BODY_SIZE`. The connection is closed |
+| 413 | `template_too_large`, `data_too_large`, `json_too_deep` | Over the other limits |
+| 422 | `template_invalid` | The template does not parse |
+| 422 | `render_failed` | A helper failed, such as `formatDate` given an invalid date |
+| 422 | `step_limit`, `output_too_large`, `render_timeout` | The render went over a limit |
+
+A connection serves one request at a time; open more connections for parallel
+renders. Bodies may be sent with `Content-Length` or chunked.
 
 ## Configuration
 
@@ -44,7 +105,7 @@ variable, or an invalid value, stops startup with an error naming it.
 | `TEMPLATER_MAX_BODY_SIZE` | `8MiB` | |
 | `TEMPLATER_MAX_OUTPUT_SIZE` | `10MiB` | |
 | `TEMPLATER_MAX_NESTING` | `64` | Blocks and subexpressions, counted together |
-| `TEMPLATER_MAX_JSON_NESTING` | `64` | |
+| `TEMPLATER_MAX_JSON_NESTING` | `64` | Arrays and objects in the request body, the body included |
 | `TEMPLATER_MAX_STEPS` | `1000000` | Per render |
 | `TEMPLATER_RENDER_TIMEOUT` | `100ms` | Parse and render |
 | `TEMPLATER_MAX_CONNECTIONS` | `1024` | |
@@ -74,8 +135,8 @@ data, output and keys are never logged.
   is skipped for a dynamic build.
 - `configure-refuses-non-linux` checks that other platforms are refused.
 
-The `fuzz` preset builds libFuzzer targets for the parser, the renderer and
-`formatDate` with clang, ASan and UBSan. `ctest --preset fuzz` runs each for
+The `fuzz` preset builds libFuzzer targets for the parser, the renderer,
+`formatDate` and the request body scanner with clang, ASan and UBSan. `ctest --preset fuzz` runs each for
 `TEMPLATER_FUZZ_SECONDS` (10 by default), from the seeds in `test/fuzz/corpus`.
 Run one for longer by hand:
 

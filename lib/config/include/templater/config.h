@@ -21,7 +21,7 @@ struct Config {
     std::size_t max_body = std::size_t{8} << 20;
     std::size_t max_output = std::size_t{10} << 20;
     std::size_t max_nesting = 64;      // blocks and subexpressions, counted together
-    std::size_t max_json_nesting = 64; // arrays and objects in the request body
+    std::size_t max_json_nesting = 64; // arrays and objects in the request body, the body included
     std::uint64_t max_steps = 1'000'000;
     std::chrono::milliseconds render_timeout{100}; // parse and render
 

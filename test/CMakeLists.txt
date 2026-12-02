@@ -10,6 +10,8 @@ add_executable(testtemplater
     engine/stack_test.cpp
     engine/template_test.cpp
     engine/value_test.cpp
+    server/envelope_test.cpp
+    server/render_service_test.cpp
     server/server_test.cpp
 )
 target_link_libraries(testtemplater PRIVATE

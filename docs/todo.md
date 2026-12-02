@@ -121,12 +121,12 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 
 ## 5. Render endpoint (plain HTTP)
 
-- [ ] Remove the hello-world route and its test. Add a catch-all route: uWebSockets drops the connection when nothing matches.
-- [ ] `POST /render` with a JSON body holding **exactly one** of `hash` or `template`, plus optional `format` (`html` default, or `text`) and optional `data`. Ignore unknown fields in this envelope. (Fields a template references but the data lacks are blank, and data the template does not use is ignored.)
-- [ ] Always compute the hash from the decoded template's UTF-8 bytes. Never trust a client's hash for a supplied template.
-- [ ] Cache a supplied template once it parses, even if its render then fails. Never cache one that does not parse.
-- [ ] Success: `200`, raw output as `text/html; charset=utf-8` or `text/plain; charset=utf-8`, with a `Template-Hash` header.
-- [ ] Errors: `{"error": code, "message": ..., "line": n, "column": n}`, with line and column only where they apply.
+- [x] Remove the hello-world route and its test. Add a catch-all route: uWebSockets drops the connection when nothing matches.
+- [x] `POST /render` with a JSON body holding **exactly one** of `hash` or `template`, plus optional `format` (`html` default, or `text`) and optional `data`. Ignore unknown fields in this envelope. (Fields a template references but the data lacks are blank, and data the template does not use is ignored.)
+- [x] Always compute the hash from the decoded template's UTF-8 bytes. Never trust a client's hash for a supplied template.
+- [x] Cache a supplied template once it parses, even if its render then fails. Never cache one that does not parse.
+- [x] Success: `200`, raw output as `text/html; charset=utf-8` or `text/plain; charset=utf-8`, with a `Template-Hash` header.
+- [x] Errors: `{"error": code, "message": ..., "line": n, "column": n}`, with line and column only where they apply.
 
   | Status | When |
   |---|---|
@@ -138,11 +138,11 @@ Templates live on disk so process memory does not grow. The OS page cache decide
   | 422 | Template does not parse, render failed, or a render limit was exceeded |
   | 503 | Overloaded, with `Retry-After` |
 
-- [ ] Scan the body once **before** building the JSON document: enforce the nesting limit, and measure `data` as sent against the data limit. A value `[[],[],...]` expands many times over in memory, so do not build a document from anything outside the four known fields.
-- [ ] Count body bytes as they arrive, including chunked bodies that have no `Content-Length`.
-- [ ] Reject an oversized body early and close the connection.
-- [ ] Log one line per request with `Logger::request`, and the cache's warnings through the `Logger`.
-- [ ] End-to-end tests: cache miss then supply then hit, both formats, every error, keep-alive, chunked bodies, bodies split across many packets.
+- [x] Scan the body once **before** building the JSON document: enforce the nesting limit, and measure `data` as sent against the data limit. A value `[[],[],...]` expands many times over in memory, so do not build a document from anything outside the four known fields.
+- [x] Count body bytes as they arrive, including chunked bodies that have no `Content-Length`.
+- [x] Reject an oversized body early and close the connection.
+- [x] Log one line per request with `Logger::request`, and the cache's warnings through the `Logger`.
+- [x] End-to-end tests: cache miss then supply then hit, both formats, every error, keep-alive, chunked bodies, bodies split across many packets.
 
 ## 6. Limits and overload
 

@@ -1,0 +1,1 @@
+{"template": "a{{b}}", "data": {"b": [1, 2.5e3, true, null]}}

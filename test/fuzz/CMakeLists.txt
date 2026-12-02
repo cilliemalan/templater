@@ -1,9 +1,9 @@
 # libFuzzer targets. `ctest` runs each one briefly, from its seed corpus.
 set(TEMPLATER_FUZZ_SECONDS 10 CACHE STRING "How long ctest runs each fuzzer")
 
-foreach(name IN ITEMS parse render format_date)
+foreach(name IN ITEMS parse render format_date envelope)
     add_executable(${name}_fuzzer ${name}_fuzzer.cpp)
-    target_link_libraries(${name}_fuzzer PRIVATE templater_engine templater_warnings)
+    target_link_libraries(${name}_fuzzer PRIVATE templater_engine templater_server yyjson templater_warnings)
     target_link_options(${name}_fuzzer PRIVATE -fsanitize=fuzzer)
 
     # New inputs go to the build directory, never to the seeds.

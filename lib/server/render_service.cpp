@@ -1,0 +1,190 @@
+#include "templater/render_service.h"
+
+#include "templater/cache.h"
+#include "templater/data.h"
+#include "templater/envelope.h"
+#include "templater/hash.h"
+#include "templater/render.h"
+#include "templater/template.h"
+
+#include <chrono>
+
+namespace templater {
+
+namespace {
+
+constexpr std::string_view json_type = "application/json";
+
+std::string at_offset(std::string message, std::size_t offset) {
+    return message + " at byte " + std::to_string(offset) + " of the body";
+}
+
+std::string_view render_error_code(RenderError::Kind kind) {
+    switch (kind) {
+    case RenderError::Kind::steps:
+        return "step_limit";
+    case RenderError::Kind::output:
+        return "output_too_large";
+    case RenderError::Kind::deadline:
+        return "render_timeout";
+    case RenderError::Kind::helper:
+        break;
+    }
+    return "render_failed";
+}
+
+} // namespace
+
+std::string_view status_line(int status) {
+    switch (status) {
+    case 200:
+        return "200 OK";
+    case 400:
+        return "400 Bad Request";
+    case 401:
+        return "401 Unauthorized";
+    case 404:
+        return "404 Not Found";
+    case 405:
+        return "405 Method Not Allowed";
+    case 413:
+        return "413 Content Too Large";
+    case 422:
+        return "422 Unprocessable Content";
+    case 503:
+        return "503 Service Unavailable";
+    default:
+        return "500 Internal Server Error";
+    }
+}
+
+Reply error_reply(int status, std::string_view code, std::string_view message, std::optional<ErrorPosition> position) {
+    Reply reply;
+    reply.status = status;
+    reply.content_type = json_type;
+    reply.error = code;
+    reply.body = "{\"error\":" + encode_json_string(code) + ",\"message\":" + encode_json_string(message);
+    if (position) {
+        reply.body += ",\"line\":" + std::to_string(position->line) + ",\"column\":" + std::to_string(position->column);
+    }
+    reply.body += "}";
+    return reply;
+}
+
+Reply RenderService::render(std::string_view body) {
+    const auto start = std::chrono::steady_clock::now();
+
+    if (body.size() > config_.max_body) {
+        return error_reply(413, "body_too_large",
+                           "the request body is larger than " + std::to_string(config_.max_body) + " bytes");
+    }
+
+    Envelope envelope;
+    EnvelopeError envelope_error;
+    if (!scan_envelope(body, config_.max_json_nesting, envelope, envelope_error)) {
+        if (envelope_error.kind == EnvelopeError::Kind::too_deep) {
+            return error_reply(413, "json_too_deep", at_offset(envelope_error.message, envelope_error.offset));
+        }
+        return error_reply(400, "invalid_request", at_offset(envelope_error.message, envelope_error.offset));
+    }
+    const auto is_string = [](std::string_view json) { return json.front() == '"'; };
+
+    if (envelope.hash.has_value() == envelope.template_.has_value()) {
+        return error_reply(400, "invalid_request", "send exactly one of \"hash\" and \"template\"");
+    }
+
+    OutputFormat format = OutputFormat::html;
+    if (envelope.format) {
+        const std::string name = is_string(*envelope.format) ? decode_json_string(*envelope.format) : std::string();
+        if (name == "html") {
+            format = OutputFormat::html;
+        } else if (name == "text") {
+            format = OutputFormat::text;
+        } else {
+            return error_reply(400, "invalid_request", "\"format\" must be \"html\" or \"text\"");
+        }
+    }
+
+    if (envelope.data && envelope.data->size() > config_.max_data) {
+        return error_reply(413, "data_too_large",
+                           "\"data\" is larger than " + std::to_string(config_.max_data) + " bytes");
+    }
+
+    // The template: from the cache, or as sent.
+    std::string source;
+    std::string hash;
+    bool supplied = false;
+    if (envelope.hash) {
+        if (!is_string(*envelope.hash)) return error_reply(400, "invalid_request", "\"hash\" must be a string");
+        hash = decode_json_string(*envelope.hash);
+        if (!valid_template_hash(hash)) {
+            return error_reply(400, "invalid_hash", "\"hash\" must be 64 lowercase hexadecimal characters");
+        }
+        auto cached = cache_.lookup(hash);
+        if (!cached) {
+            Reply reply = error_reply(404, "template_not_cached", "the template is not cached: send it");
+            reply.hash = hash;
+            return reply;
+        }
+        source = std::move(*cached);
+    } else {
+        if (!is_string(*envelope.template_)) {
+            return error_reply(400, "invalid_request", "\"template\" must be a string");
+        }
+        // A string decodes to at most its own size, so this is bounded by the body.
+        source = decode_json_string(*envelope.template_);
+        if (source.size() > config_.max_template) {
+            Reply reply = error_reply(413, "template_too_large",
+                                      "the template is larger than " + std::to_string(config_.max_template) +
+                                          " bytes");
+            reply.template_bytes = source.size();
+            return reply;
+        }
+        // Never the client's hash: always our own, of the bytes we use.
+        hash = template_hash(source);
+        supplied = true;
+    }
+    const std::size_t template_bytes = source.size();
+    const auto fail = [&](Reply reply) {
+        reply.hash = hash;
+        reply.template_bytes = template_bytes;
+        return reply;
+    };
+
+    Data data;
+    if (envelope.data) {
+        DataError data_error;
+        if (!data.parse(*envelope.data, data_error)) {
+            const auto offset = static_cast<std::size_t>(envelope.data->data() - body.data()) + data_error.offset;
+            return fail(error_reply(400, "invalid_request", at_offset("\"data\": " + data_error.message, offset)));
+        }
+    }
+
+    Template parsed;
+    TemplateError template_error;
+    if (!parsed.parse(source, template_error, config_.max_nesting)) {
+        return fail(error_reply(422, "template_invalid", template_error.message,
+                                ErrorPosition{template_error.position.line, template_error.position.column}));
+    }
+    // Only a template that parses is cached, whether or not it renders.
+    if (supplied) cache_.insert(hash, source);
+
+    RenderLimits limits;
+    limits.max_steps = config_.max_steps;
+    limits.max_output = config_.max_output;
+    limits.deadline = start + config_.render_timeout;
+    Reply reply;
+    RenderError render_error;
+    if (!templater::render(parsed, data.root(), format, limits, reply.body, render_error)) {
+        return fail(error_reply(422, render_error_code(render_error.kind), render_error.message,
+                                ErrorPosition{render_error.position.line, render_error.position.column}));
+    }
+    reply.status = 200;
+    reply.content_type = format == OutputFormat::html ? "text/html; charset=utf-8" : "text/plain; charset=utf-8";
+    reply.hash = hash;
+    reply.template_bytes = template_bytes;
+    reply.output_bytes = reply.body.size();
+    return reply;
+}
+
+} // namespace templater
