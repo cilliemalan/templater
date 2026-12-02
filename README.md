@@ -155,6 +155,12 @@ Counts are positive decimal integers. Sizes are counts, optionally followed by
 `TEMPLATER_MAX_NESTING` must leave the main thread's stack (`ulimit -s`) enough
 room: 256 KiB plus 4 KiB per level. Startup says how deep it may go.
 
+SIGTERM or SIGINT shuts the server down gracefully: it stops accepting
+connections, closes idle ones, and gives requests whose bodies are arriving or
+whose replies are being sent `TEMPLATER_SHUTDOWN_GRACE` to finish, closing each
+connection after its reply. Then it exits 0, closing whatever is left. A second
+signal closes everything at once and exits 1.
+
 Logs are plain text on stdout, one line per event, each starting with the UTC
 time and a level. Anything untrusted in them is escaped, and template text,
 data, output and keys are never logged.
@@ -166,6 +172,7 @@ data, output and keys are never logged.
 - `testtemplater` holds the unit tests.
 - `test/static-check.sh [binary]` checks that a binary is statically linked. It
   is skipped for a dynamic build.
+- `test/shutdown-test.sh binary` checks that signals shut the binary down.
 - `configure-refuses-non-linux` checks that other platforms are refused.
 
 The `fuzz` preset builds libFuzzer targets for the parser, the renderer,

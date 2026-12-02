@@ -37,20 +37,31 @@ public:
     Server &operator=(const Server &) = delete;
 
     // Listens on the configured address and port, and runs the event loop on
-    // the calling thread until stop() is called. `on_listen` is called once with
-    // the bound port, or 0 when listening failed. Returns false when
+    // the calling thread until the server has stopped. `on_listen` is called
+    // once with the bound port, or 0 when listening failed. Returns false when
     // listening failed.
-    bool run(const std::function<void(int)> &on_listen);
+    //
+    // `shutdown_requests`, when given, is polled from the event loop every
+    // few tens of milliseconds: once it returns 1 the server shuts down as
+    // stop() does, and at 2 or more it stops at once as stop_now() does.
+    bool run(const std::function<void(int)> &on_listen, std::function<int()> shutdown_requests = {});
 
-    // Stops a running server, closing every connection. May be called from
-    // another thread, once on_listen has been called and before run() returns.
+    // Shuts a running server down gracefully: it stops accepting connections
+    // and closes the idle ones at once. Requests whose bodies are arriving,
+    // and replies still being sent, have the shutdown grace period to finish;
+    // each of their connections closes after its reply. When the period is
+    // over, whatever is left is closed. May be called from another thread,
+    // once on_listen has been called and before run() returns.
     void stop();
+
+    // Stops a running server at once, closing every connection. May be called
+    // as stop() may, including during a graceful shutdown.
+    void stop_now();
 
 private:
     struct State;
     std::unique_ptr<State> state_;
     std::atomic<void *> loop_{nullptr};
-    std::function<void()> close_;
 };
 
 } // namespace templater

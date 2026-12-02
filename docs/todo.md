@@ -156,9 +156,9 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [x] One request at a time per connection, no pipelining. Clients wanting parallel renders open more connections. uWebSockets already closes a connection that sends a request while another is pending: test and document it.
 - [x] uWebSockets hard-codes a 10 s idle timeout and resets it as body bytes arrive. Accept and document it, and add our own total deadline for receiving a request.
 - [x] Catch allocation failure and exceptions around each request: fail that request only.
-- [ ] Graceful shutdown on SIGTERM or SIGINT, with handlers installed explicitly because we run as PID 1: stop accepting, finish requests already arriving or being sent within the grace period, exit 0. A second signal exits immediately.
-- [ ] Fix `Server::stop()` as needed. It currently closes every connection at once.
-- [ ] Signal handlers only set a flag that an event-loop timer checks. `Loop::defer` takes a lock and is unsafe in a signal handler.
+- [x] Graceful shutdown on SIGTERM or SIGINT, with handlers installed explicitly because we run as PID 1: stop accepting, finish requests already arriving or being sent within the grace period, exit 0. A second signal exits immediately.
+- [x] Fix `Server::stop()` as needed. It currently closes every connection at once.
+- [x] Signal handlers only set a flag that an event-loop timer checks. `Loop::defer` takes a lock and is unsafe in a signal handler.
 - [ ] Tests: aborts at every stage, overload, shutdown under load, and the hostile-template suite over HTTP. Other requests may be delayed by a deadline's length, but must succeed.
 
 ## 7. TLS and authentication

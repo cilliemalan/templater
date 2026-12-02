@@ -1,6 +1,7 @@
 #include "templater/server.h"
 
 #include "templater/hash.h"
+#include "templater/signals.h"
 
 #include <gtest/gtest.h>
 
@@ -16,7 +17,10 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <atomic>
+#include <csignal>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <optional>
@@ -56,7 +60,8 @@ templater::Config loopback(int port, const std::string &cache_directory) {
 
 class RunningServer {
 public:
-    explicit RunningServer(templater::Config config = {})
+    // `shutdown_requests`, when given, is polled by the server as signals are.
+    explicit RunningServer(templater::Config config = {}, std::function<int()> shutdown_requests = {})
         : log_([this](std::string_view line) { lines_.emplace_back(line); },
                [] { return std::chrono::system_clock::now(); }) {
         config.address = "127.0.0.1";
@@ -65,17 +70,34 @@ public:
         server_ = std::make_unique<templater::Server>(config, log_);
         std::promise<int> bound;
         auto future = bound.get_future();
-        thread_ = std::thread([this, &bound] { server_->run([&bound](int port) { bound.set_value(port); }); });
+        std::promise<void> stopped;
+        stopped_ = stopped.get_future();
+        thread_ = std::thread([this, &bound, stopped = std::move(stopped), shutdown_requests]() mutable {
+            server_->run([&bound](int port) { bound.set_value(port); }, shutdown_requests);
+            stopped.set_value();
+        });
         port_ = future.get();
     }
     ~RunningServer() { stop(); }
 
-    // Stops the server. Afterwards, lines() may be read.
+    // Stops the server gracefully and waits for it. Afterwards, lines() may be read.
     void stop() {
         if (!thread_.joinable()) return;
-        server_->stop();
+        if (!has_stopped()) server_->stop();
         thread_.join();
     }
+
+    // Starts a graceful shutdown without waiting for it.
+    void begin_stop() { server_->stop(); }
+
+    // Stops the server at once.
+    void stop_now() { server_->stop_now(); }
+
+    // Whether run() returns within `timeout`.
+    bool stops_within(std::chrono::milliseconds timeout) {
+        return stopped_.wait_for(timeout) == std::future_status::ready;
+    }
+    bool has_stopped() { return stops_within(std::chrono::milliseconds(0)); }
 
     int port() const { return port_; }
     const std::vector<std::string> &lines() const { return lines_; }
@@ -86,6 +108,7 @@ private:
     templater::Logger log_;
     std::unique_ptr<templater::Server> server_;
     std::thread thread_;
+    std::future<void> stopped_;
     int port_ = 0;
 };
 
@@ -630,6 +653,139 @@ TEST(Server, RefusesACacheDirectoryInUse) {
     templater::Logger log([](std::string_view) {}, [] { return std::chrono::system_clock::now(); });
     templater::Server first(loopback(0, directory.path()), log);
     EXPECT_THROW(templater::Server(loopback(0, directory.path()), log), std::system_error);
+}
+
+// About 9 MB of text output: more than the kernel buffers hold.
+std::string big_render() {
+    std::string items;
+    for (int i = 0; i < 100; ++i) items += (i ? ",0" : "0");
+    return post("/render", R"({"template": "{{#each n}}{{#each @root.n}}{{@root.s}}{{/each}}{{/each}}", )"
+                           R"("format": "text", "data": {"s": ")" +
+                               std::string(900, 's') + R"(", "n": [)" + items + "]}}");
+}
+
+TEST(Server, ShutsDownAtOnceWhenNothingIsInProgress) {
+    RunningServer server;
+    Client idle(server.port());
+    ASSERT_TRUE(idle.connected());
+    // Idle after a reply, on a kept-alive connection.
+    Client used(server.port());
+    ASSERT_TRUE(used.send(post("/render", R"({"template": "x"})")));
+    ASSERT_TRUE(used.receive());
+    server.begin_stop();
+    EXPECT_TRUE(server.stops_within(std::chrono::seconds(2)));
+    EXPECT_TRUE(idle.closed());
+    EXPECT_TRUE(used.closed());
+    // No longer accepting.
+    Client late(server.port());
+    EXPECT_FALSE(late.connected() && late.send(get("/")) && late.receive());
+    server.stop();
+    EXPECT_EQ(count_lines(server, " INFO shutting down: 0 connections busy, waiting up to 10000 ms"), 1u);
+}
+
+TEST(Server, FinishesABodyArrivingWhenShutdownStarts) {
+    RunningServer server;
+    const std::string request = post("/render", padded_body(200));
+    Client client(server.port());
+    ASSERT_TRUE(client.send(request.substr(0, request.size() - 50)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    server.begin_stop();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_FALSE(server.has_stopped());
+    // New connections are refused meanwhile.
+    Client late(server.port());
+    EXPECT_FALSE(late.connected() && late.send(get("/")) && late.receive());
+
+    ASSERT_TRUE(client.send(request.substr(request.size() - 50)));
+    auto response = client.receive();
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response->status, 200);
+    EXPECT_EQ(response->body, "ok");
+    EXPECT_EQ(response->header("connection"), "close");
+    EXPECT_TRUE(client.closed());
+    EXPECT_TRUE(server.stops_within(std::chrono::seconds(2)));
+}
+
+TEST(Server, FinishesSendingAReplyWhenShutdownStarts) {
+    templater::Config config;
+    config.render_timeout = std::chrono::seconds(10);
+    RunningServer server(config);
+    Client slow(server.port(), 4096);
+    ASSERT_TRUE(slow.send(big_render()));
+    // Time for the reply to be rendered and stall.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    server.begin_stop();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_FALSE(server.has_stopped());
+    auto response = slow.receive();
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response->status, 200);
+    EXPECT_EQ(response->body, std::string(100 * 100 * 900, 's'));
+    // Begun before the shutdown, the reply kept the connection open: it is closed once idle.
+    EXPECT_TRUE(slow.closed());
+    EXPECT_TRUE(server.stops_within(std::chrono::seconds(2)));
+}
+
+TEST(Server, ClosesWhatIsLeftWhenTheGracePeriodEnds) {
+    templater::Config config;
+    config.shutdown_grace = std::chrono::milliseconds(300);
+    RunningServer server(config);
+    const std::string request = post("/render", padded_body(200));
+    Client stalled(server.port());
+    ASSERT_TRUE(stalled.send(request.substr(0, 100)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto start = std::chrono::steady_clock::now();
+    server.begin_stop();
+    EXPECT_TRUE(server.stops_within(std::chrono::seconds(3)));
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(300));
+    EXPECT_FALSE(stalled.receive());
+    server.stop();
+    EXPECT_EQ(count_lines(server, " WARN shutdown grace period over: closing 1 connections still busy"), 1u);
+    EXPECT_EQ(count_lines(server, " INFO request status=0 error=aborted "), 1u);
+}
+
+TEST(Server, StopsAtOnceWhenAsked) {
+    RunningServer server;
+    Client stalled(server.port());
+    ASSERT_TRUE(stalled.send(post("/render", padded_body(200)).substr(0, 100)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    server.begin_stop();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_FALSE(server.has_stopped());
+    server.stop_now();
+    EXPECT_TRUE(server.stops_within(std::chrono::seconds(2)));
+    EXPECT_FALSE(stalled.receive());
+}
+
+TEST(Server, PollsForShutdownRequests) {
+    std::atomic<int> requests{0};
+    RunningServer server({}, [&requests] { return requests.load(); });
+    Client stalled(server.port());
+    ASSERT_TRUE(stalled.send(post("/render", padded_body(200)).substr(0, 100)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_FALSE(server.stops_within(std::chrono::milliseconds(200)));
+    // The first request starts a graceful shutdown, which waits for the body.
+    requests = 1;
+    EXPECT_FALSE(server.stops_within(std::chrono::milliseconds(300)));
+    Client late(server.port());
+    EXPECT_FALSE(late.connected() && late.send(get("/")) && late.receive());
+    // The second stops at once.
+    requests = 2;
+    EXPECT_TRUE(server.stops_within(std::chrono::seconds(2)));
+    EXPECT_FALSE(stalled.receive());
+    server.stop();
+    EXPECT_EQ(count_lines(server, " WARN stopping at once (a second signal): closing 1 connections"), 1u);
+}
+
+TEST(Signals, CountsShutdownSignals) {
+    templater::install_shutdown_handlers();
+    EXPECT_EQ(templater::shutdown_requests(), 0);
+    ASSERT_EQ(std::raise(SIGTERM), 0);
+    EXPECT_EQ(templater::shutdown_requests(), 1);
+    ASSERT_EQ(std::raise(SIGINT), 0);
+    EXPECT_EQ(templater::shutdown_requests(), 2);
+    std::signal(SIGTERM, SIG_DFL);
+    std::signal(SIGINT, SIG_DFL);
 }
 
 } // namespace

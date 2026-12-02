@@ -1,6 +1,7 @@
 #include "templater/config.h"
 #include "templater/log.h"
 #include "templater/server.h"
+#include "templater/signals.h"
 
 #include <unistd.h>
 
@@ -30,13 +31,24 @@ int main() {
         log.error(std::string("template cache: ") + error.what());
         return 1;
     }
-    const bool listening = server->run([&](int port) {
+    // Before listening, so that no signal finds the default action.
+    try {
+        templater::install_shutdown_handlers();
+    } catch (const std::system_error &error) {
+        log.error(std::string("signal handlers: ") + error.what());
+        return 1;
+    }
+    const bool listening = server->run(
+        [&](int port) {
         if (port != 0) {
             log.info("listening on " + templater::endpoint(config.address, port));
         } else {
             log.error("failed to listen on " + templater::endpoint(config.address, config.port));
         }
-    });
-    if (listening) log.info("stopped");
-    return listening ? 0 : 1;
+        },
+        templater::shutdown_requests);
+    if (!listening) return 1;
+    log.info("stopped");
+    // A second signal cuts the shutdown short.
+    return templater::shutdown_requests() >= 2 ? 1 : 0;
 }

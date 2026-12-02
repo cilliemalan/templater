@@ -36,6 +36,8 @@ if(TEMPLATER_STATIC)
     add_test(NAME static-check COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/static-check.sh" $<TARGET_FILE:templater>)
 endif()
 
+add_test(NAME shutdown-signals COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/shutdown-test.sh" $<TARGET_FILE:templater>)
+
 add_test(NAME configure-refuses-non-linux
     COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_SOURCE_DIR}" -B "${CMAKE_BINARY_DIR}/non-linux"
         -G "${CMAKE_GENERATOR}" -DCMAKE_SYSTEM_NAME=FreeBSD)

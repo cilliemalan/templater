@@ -12,6 +12,8 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace templater {
 
@@ -19,6 +21,18 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using Response = uWS::HttpResponse<false>;
+
+// How often the event loop checks for shutdown signals and, while shutting
+// down, for connections that have gone idle.
+constexpr int tick_interval_ms = 50;
+
+// Exposes the bytes a response's socket still holds in user space, which
+// uWebSockets keeps protected.
+struct Backpressure : uWS::AsyncSocket<false> {
+    static unsigned int of(Response *res) {
+        return static_cast<Backpressure *>(static_cast<uWS::AsyncSocket<false> *>(res))->getBufferedAmount();
+    }
+};
 
 // Bytes held against one of the totals, the buffered request bodies or the
 // buffered responses. Released when destroyed, so no path can leak it.
@@ -123,10 +137,13 @@ struct Server::State {
 
         auto pending = std::make_shared<PendingReply>(buffered_responses);
         pending->body = std::move(reply.body);
-        pending->close = close;
+        // While shutting down, each connection ends with its reply.
+        pending->close = close || draining;
         if (!write(res, *pending)) {
+            replying.insert(res);
             res->onWritable([this, res, pending](std::uintmax_t) { return write(res, *pending); });
-            res->onAborted([pending] {
+            res->onAborted([this, res, pending] {
+                replying.erase(res);
                 pending->reservation.release();
                 std::string().swap(pending->body);
             });
@@ -147,6 +164,7 @@ struct Server::State {
         const std::string_view rest = std::string_view(pending.body).substr(static_cast<std::size_t>(offset));
         const auto [ok, done] = res->tryEnd(rest, pending.body.size(), pending.close);
         if (done) {
+            replying.erase(res);
             pending.reservation.release();
             std::string().swap(pending.body);
             return true;
@@ -192,9 +210,13 @@ struct Server::State {
     void connection(Response *res, int change) {
         if (change < 0) {
             --connections;
+            open.erase(res);
+            replying.erase(res);
+            if (draining && open.empty()) finish();
             return;
         }
         ++connections;
+        open.insert(res);
         if (connections <= config.max_connections) {
             refusing = false;
             return;
@@ -315,6 +337,98 @@ struct Server::State {
         return static_cast<int>(std::clamp<decltype(tenth)>(tenth, 10, 1000));
     }
 
+    // Starts a graceful shutdown, unless one has started already: stops
+    // accepting connections, closes the idle ones, and lets the requests in
+    // progress finish within the grace period, closing each connection after
+    // its reply.
+    void begin_shutdown() noexcept {
+        if (draining || closing) return;
+        draining = true;
+        drain_deadline = Clock::now() + config.shutdown_grace;
+        if (listen_socket != nullptr) {
+            us_listen_socket_close(0, listen_socket);
+            listen_socket = nullptr;
+        }
+        close_idle();
+        try {
+            log.info("shutting down: " + std::to_string(open.size()) + " connections busy, waiting up to " +
+                     std::to_string(config.shutdown_grace.count()) + " ms for them");
+        } catch (...) {
+        }
+        if (open.empty() || config.shutdown_grace.count() == 0) finish();
+    }
+
+    // Stops at once, closing every connection, whatever it is doing.
+    void stop_now(std::string_view why) noexcept {
+        if (closing) return;
+        try {
+            log.warn("stopping at once (" + std::string(why) + "): closing " + std::to_string(open.size()) +
+                     " connections");
+        } catch (...) {
+        }
+        finish();
+    }
+
+    // Whether a connection has nothing in progress: no request body arriving,
+    // and no reply or part of one still waiting to be sent.
+    bool idle(Response *res) const {
+        if (replying.count(res) != 0 || Backpressure::of(res) != 0) return false;
+        return std::none_of(receiving.begin(), receiving.end(),
+                            [res](const PendingRender *pending) { return pending->res == res; });
+    }
+
+    // Closes the connections that have nothing in progress. A connection
+    // whose request has only partly arrived, before its body, counts as idle.
+    void close_idle() noexcept {
+        std::vector<Response *> idle_ones;
+        try {
+            for (Response *res : open) {
+                if (idle(res)) idle_ones.push_back(res);
+            }
+        } catch (...) {
+        }
+        for (Response *res : idle_ones) res->close(); // each leaves `open` as it closes
+    }
+
+    // Checks for shutdown signals and, while shutting down, closes the
+    // connections that have gone idle and ends the grace period. Called by a
+    // timer on the event loop.
+    void tick() noexcept {
+        if (closing) return;
+        if (shutdown_requests) {
+            const int requests = shutdown_requests();
+            if (requests >= 2) {
+                stop_now("a second signal");
+                return;
+            }
+            if (requests == 1) begin_shutdown();
+        }
+        if (!draining || closing) return;
+        close_idle();
+        if (open.empty()) {
+            finish();
+        } else if (Clock::now() >= drain_deadline) {
+            try {
+                log.warn("shutdown grace period over: closing " + std::to_string(open.size()) +
+                         " connections still busy");
+            } catch (...) {
+            }
+            finish();
+        }
+    }
+
+    // Closes the timers and every remaining socket, which lets the event loop
+    // return. Deferred, so that nothing is closed under a callback using it.
+    void finish() noexcept {
+        if (closing) return;
+        closing = true;
+        try {
+            uWS::Loop::get()->defer([this] { close_all(); });
+        } catch (...) {
+            close_all();
+        }
+    }
+
     // Frees a request's body, which is answered or given up on.
     static void drop(PendingRender &pending) {
         pending.finish();
@@ -333,14 +447,24 @@ struct Server::State {
     std::uint64_t buffered_bodies = 0;
     std::uint64_t buffered_responses = 0;
     Receiving receiving;
+
+    std::unordered_set<Response *> open;     // every connection
+    std::unordered_set<Response *> replying; // with a reply not yet handed to the socket in full
+    std::function<int()> shutdown_requests;  // polled: 1 shuts down gracefully, 2 at once
+    us_listen_socket_t *listen_socket = nullptr;
+    std::function<void()> close_all; // closes the timers and every socket
+    bool draining = false;           // shutting down gracefully
+    bool closing = false;            // closing everything
+    Clock::time_point drain_deadline;
 };
 
 Server::Server(const Config &config, Logger &log) : state_(std::make_unique<State>(config, log)) {}
 
 Server::~Server() = default;
 
-bool Server::run(const std::function<void(int)> &on_listen) {
+bool Server::run(const std::function<void(int)> &on_listen, std::function<int()> shutdown_requests) {
     State &state = *state_;
+    state.shutdown_requests = std::move(shutdown_requests);
     uWS::App app;
     app.filter([&state](auto *res, int change) { state.connection(res, change); });
     app.post("/render", [&state](auto *res, auto *req) { State::guard(res, [&] { state.render(res, req); }); });
@@ -372,21 +496,37 @@ bool Server::run(const std::function<void(int)> &on_listen) {
     us_timer_set(
         timer, [](us_timer_t *t) { (*static_cast<State **>(us_timer_ext(t)))->expire(); }, interval, interval);
 
-    close_ = [&app, timer] {
+    // Checks for signals, and drives a graceful shutdown.
+    us_timer_t *ticker = us_create_timer(reinterpret_cast<us_loop_t *>(uWS::Loop::get()), 0, sizeof(State *));
+    *static_cast<State **>(us_timer_ext(ticker)) = &state;
+    us_timer_set(
+        ticker, [](us_timer_t *t) { (*static_cast<State **>(us_timer_ext(t)))->tick(); }, tick_interval_ms,
+        tick_interval_ms);
+
+    state.listen_socket = listen_socket;
+    state.close_all = [&app, timer, ticker] {
         us_timer_close(timer);
+        us_timer_close(ticker);
         app.close();
     };
     loop_.store(uWS::Loop::get());
     on_listen(us_socket_local_port(0, reinterpret_cast<us_socket_t *>(listen_socket)));
     app.run();
     loop_.store(nullptr);
-    close_ = nullptr;
+    state.close_all = nullptr;
+    state.listen_socket = nullptr;
     return true;
 }
 
 void Server::stop() {
     if (auto *loop = static_cast<uWS::Loop *>(loop_.load())) {
-        loop->defer([this] { close_(); });
+        loop->defer([this] { state_->begin_shutdown(); });
+    }
+}
+
+void Server::stop_now() {
+    if (auto *loop = static_cast<uWS::Loop *>(loop_.load())) {
+        loop->defer([this] { state_->stop_now("asked to"); });
     }
 }
 
