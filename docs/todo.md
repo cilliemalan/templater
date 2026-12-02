@@ -107,6 +107,7 @@ Templates live on disk so process memory does not grow. The OS page cache decide
   | JSON nesting | 64 |
   | Steps per render | 1,000,000 |
   | Wall clock per render (parse + render) | 100 ms |
+| Receiving a request body | 30 s |
   | Connections | 1,024 |
   | Buffered request bodies, total | 256 MiB |
   | Buffered responses, total | 256 MiB |
@@ -134,6 +135,7 @@ Templates live on disk so process memory does not grow. The OS page cache decide
   | 401 | Missing or wrong key, or no client certificate when one is required |
   | 404 | `template_not_cached` (cache miss), or a different code for an unknown path |
   | 405 | Wrong method |
+| 408 | Request body took too long to arrive |
   | 413 | Template, data, body or JSON nesting over a limit |
   | 422 | Template does not parse, render failed, or a render limit was exceeded |
   | 503 | Overloaded, with `Retry-After` |
@@ -151,8 +153,8 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [x] Register `onAborted` while a body is arriving, and drop the request's state when it fires.
 - [x] Enforce the connection cap with `filter`, and the body and response caps with `503`. Release every reservation on every path, including aborts.
 - [x] Count responses still unsent to slow clients against the response cap.
-- [ ] One request at a time per connection, no pipelining. Clients wanting parallel renders open more connections. uWebSockets already closes a connection that sends a request while another is pending: test and document it.
-- [ ] uWebSockets hard-codes a 10 s idle timeout and resets it as body bytes arrive. Accept and document it, and add our own total deadline for receiving a request.
+- [x] One request at a time per connection, no pipelining. Clients wanting parallel renders open more connections. uWebSockets already closes a connection that sends a request while another is pending: test and document it.
+- [x] uWebSockets hard-codes a 10 s idle timeout and resets it as body bytes arrive. Accept and document it, and add our own total deadline for receiving a request.
 - [x] Catch allocation failure and exceptions around each request: fail that request only.
 - [ ] Graceful shutdown on SIGTERM or SIGINT, with handlers installed explicitly because we run as PID 1: stop accepting, finish requests already arriving or being sent within the grace period, exit 0. A second signal exits immediately.
 - [ ] Fix `Server::stop()` as needed. It currently closes every connection at once.

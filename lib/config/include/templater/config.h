@@ -25,6 +25,8 @@ struct Config {
     std::uint64_t max_steps = 1'000'000;
     std::chrono::milliseconds render_timeout{100}; // parse and render
 
+    std::chrono::milliseconds receive_timeout{30000}; // a request's body, from its headers
+
     std::size_t max_connections = 1024;
     std::uint64_t max_buffered_bodies = std::uint64_t{256} << 20;    // total
     std::uint64_t max_buffered_responses = std::uint64_t{256} << 20; // total
@@ -61,6 +63,7 @@ constexpr std::size_t kStackReserve = std::size_t{256} << 10;
 //   TEMPLATER_MAX_JSON_NESTING        count
 //   TEMPLATER_MAX_STEPS               count
 //   TEMPLATER_RENDER_TIMEOUT          duration
+//   TEMPLATER_RECEIVE_TIMEOUT         duration
 //   TEMPLATER_MAX_CONNECTIONS         count
 //   TEMPLATER_MAX_BUFFERED_BODIES     size
 //   TEMPLATER_MAX_BUFFERED_RESPONSES  size

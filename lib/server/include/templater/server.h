@@ -15,7 +15,10 @@ namespace templater {
 //   /render        405 for any other method
 //   anything else  404
 //
-// One request at a time per connection. A body over the limit is refused as
+// One request at a time per connection: uWebSockets closes a connection that
+// sends a request while the previous reply is still being sent. A body that
+// does not arrive in full within the receive timeout is answered 408 and the
+// connection is closed. A body over the limit is refused as
 // early as possible, by its Content-Length when it has one, and the connection
 // is closed.
 //

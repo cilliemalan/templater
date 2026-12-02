@@ -540,6 +540,80 @@ TEST(Server, AnswersOverloadedWhileRepliesToSlowClientsFillTheirCap) {
     EXPECT_TRUE(eventually(served));
 }
 
+TEST(Server, ClosesAConnectionThatSendsARequestWhileItsReplyIsUnsent) {
+    templater::Config config;
+    config.render_timeout = std::chrono::seconds(10);
+    RunningServer server(config);
+    // About 9 MB of output, more than the kernel buffers hold.
+    const std::string big = post("/render", R"({"template": "{{#each n}}{{#each @root.n}}{{@root.s}}{{/each}}{{/each}}", )"
+                                            R"("format": "text", "data": {"s": ")" +
+                                                std::string(900, 's') + R"(", "n": [)" + [] {
+                                                    std::string items;
+                                                    for (int i = 0; i < 100; ++i) items += (i ? ",0" : "0");
+                                                    return items;
+                                                }() + "]}}");
+    const std::string small = post("/render", R"({"template": "ok"})");
+    Client slow(server.port(), 4096);
+    ASSERT_TRUE(slow.send(big));
+    // Time for the reply to be rendered and stall.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    // A second request before the first reply is taken: no pipelining.
+    ASSERT_TRUE(slow.send(small));
+    EXPECT_FALSE(slow.receive()); // closed before the whole reply arrived
+    // Other connections are unaffected.
+    EXPECT_EQ(round_trip(server.port(), small).body, "ok");
+}
+
+TEST(Server, AnswersRequestsWhoseBodiesArriveTooSlowly) {
+    templater::Config config;
+    config.receive_timeout = std::chrono::milliseconds(300);
+    RunningServer server(config);
+    const std::string request = post("/render", padded_body(200));
+    {
+        // Stalled after part of the body.
+        Client client(server.port());
+        const auto start = std::chrono::steady_clock::now();
+        ASSERT_TRUE(client.send(request.substr(0, request.size() - 50)));
+        auto response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 408);
+        EXPECT_EQ(error_code(*response), "request_timeout");
+        EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(300));
+        EXPECT_TRUE(client.closed());
+    }
+    {
+        // Trickling bytes in does not extend the deadline.
+        Client client(server.port());
+        std::optional<Response> response;
+        ASSERT_TRUE(client.send(headers_for(200)));
+        for (std::size_t i = 0; i < 40; ++i) {
+            if (!client.send("x")) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->status, 408);
+    }
+    // A body that arrives in time is answered, and the server carries on.
+    {
+        Client client(server.port());
+        ASSERT_TRUE(client.send(request.substr(0, 100)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        ASSERT_TRUE(client.send(request.substr(100)));
+        auto response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->body, "ok");
+        // The deadline is per request, not per connection.
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        ASSERT_TRUE(client.send(request));
+        response = client.receive();
+        ASSERT_TRUE(response);
+        EXPECT_EQ(response->body, "ok");
+    }
+    server.stop();
+    EXPECT_EQ(count_lines(server, " INFO request status=408 error=request_timeout "), 2u);
+}
+
 TEST(Server, FailsWhenThePortIsTaken) {
     RunningServer server;
     ASSERT_NE(server.port(), 0);

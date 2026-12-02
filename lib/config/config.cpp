@@ -141,6 +141,8 @@ const std::vector<Setting> &settings() {
         {"MAX_JSON_NESTING", "a count up to 100000", count(&Config::max_json_nesting, kNestingMax)},
         {"MAX_STEPS", "a count", count(&Config::max_steps, kHuge)},
         {"RENDER_TIMEOUT", "a duration such as 100ms or 2s, up to a day", duration(&Config::render_timeout, false)},
+        {"RECEIVE_TIMEOUT", "a duration such as 500ms or 30s, up to a day",
+         duration(&Config::receive_timeout, false)},
         {"MAX_CONNECTIONS", "a count up to 16777216", count(&Config::max_connections, kConnectionsMax)},
         {"MAX_BUFFERED_BODIES", "a size", size(&Config::max_buffered_bodies, kHuge)},
         {"MAX_BUFFERED_RESPONSES", "a size", size(&Config::max_buffered_responses, kHuge)},

@@ -207,6 +207,7 @@ TEST_F(RenderServiceTest, GuardedFailsOnlyTheRequest) {
     EXPECT_EQ(reply.body.find("secret"), std::string::npos);
     EXPECT_EQ(reply.retry_after, 0);
     EXPECT_EQ(templater::status_line(500), "500 Internal Server Error");
+    EXPECT_EQ(templater::status_line(408), "408 Request Timeout");
     EXPECT_EQ(templater::guarded([] { return render_ok(); }).status, 200);
 }
 

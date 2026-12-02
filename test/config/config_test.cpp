@@ -46,6 +46,7 @@ TEST(Config, Defaults) {
     EXPECT_EQ(config.max_json_nesting, 64u);
     EXPECT_EQ(config.max_steps, 1'000'000u);
     EXPECT_EQ(config.render_timeout, 100ms);
+    EXPECT_EQ(config.receive_timeout, 30s);
     EXPECT_EQ(config.max_connections, 1024u);
     EXPECT_EQ(config.max_buffered_bodies, 256u << 20);
     EXPECT_EQ(config.max_buffered_responses, 256u << 20);
@@ -69,6 +70,7 @@ TEST(Config, ReadsEverySetting) {
         "TEMPLATER_MAX_JSON_NESTING=128",
         "TEMPLATER_MAX_STEPS=5000000",
         "TEMPLATER_RENDER_TIMEOUT=2s",
+        "TEMPLATER_RECEIVE_TIMEOUT=500ms",
         "TEMPLATER_MAX_CONNECTIONS=10",
         "TEMPLATER_MAX_BUFFERED_BODIES=64KiB",
         "TEMPLATER_MAX_BUFFERED_RESPONSES=12B",
@@ -88,6 +90,7 @@ TEST(Config, ReadsEverySetting) {
     EXPECT_EQ(config.max_json_nesting, 128u);
     EXPECT_EQ(config.max_steps, 5'000'000u);
     EXPECT_EQ(config.render_timeout, 2s);
+    EXPECT_EQ(config.receive_timeout, 500ms);
     EXPECT_EQ(config.max_connections, 10u);
     EXPECT_EQ(config.max_buffered_bodies, 64u << 10);
     EXPECT_EQ(config.max_buffered_responses, 12u);
@@ -123,7 +126,7 @@ TEST(Config, RejectsInvalidValuesNamingTheVariable) {
              "TEMPLATER_MAX_DATA_SIZE=99999999999999999999999", "TEMPLATER_MAX_DATA_SIZE=9999999999GiB",
              "TEMPLATER_MAX_TEMPLATE_SIZE=4GiB", "TEMPLATER_MAX_STEPS=1MiB", "TEMPLATER_MAX_STEPS=0",
              "TEMPLATER_RENDER_TIMEOUT=100", "TEMPLATER_RENDER_TIMEOUT=0ms", "TEMPLATER_RENDER_TIMEOUT=1m",
-             "TEMPLATER_RENDER_TIMEOUT=100000s", "TEMPLATER_SHUTDOWN_GRACE=10", "TEMPLATER_MAX_NESTING=0",
+             "TEMPLATER_RENDER_TIMEOUT=100000s", "TEMPLATER_RECEIVE_TIMEOUT=0s", "TEMPLATER_SHUTDOWN_GRACE=10", "TEMPLATER_MAX_NESTING=0",
              "TEMPLATER_MAX_JSON_NESTING=100001", "TEMPLATER_MAX_CONNECTIONS=0", "TEMPLATER_CACHE_MAX_ENTRIES=0",
              "TEMPLATER_CACHE_MAX_SIZE=0B", "TEMPLATER_LOG_REQUESTS=yes", "TEMPLATER_LOG_REQUESTS=TRUE",
              "TEMPLATER_LOG_REQUESTS", "TEMPLATER_CACHE_DIR=",

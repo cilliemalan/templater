@@ -9,6 +9,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <string>
 
@@ -51,15 +52,36 @@ private:
     std::uint64_t amount_ = 0;
 };
 
+struct PendingRender;
+
+// The requests whose bodies are arriving, oldest first, and so in the order of
+// their receive deadlines.
+using Receiving = std::list<PendingRender *>;
+
 // A request to /render whose body is arriving.
 struct PendingRender {
-    explicit PendingRender(std::uint64_t &buffered_bodies) : reservation(buffered_bodies) {}
+    PendingRender(std::uint64_t &buffered_bodies, Receiving &receiving, Response *res)
+        : res(res), reservation(buffered_bodies), receiving(&receiving),
+          entry(receiving.insert(receiving.end(), this)) {}
+    ~PendingRender() { finish(); }
+    PendingRender(const PendingRender &) = delete;
+    PendingRender &operator=(const PendingRender &) = delete;
 
+    // Leaves the requests being received, if it has not already.
+    void finish() {
+        if (receiving == nullptr) return;
+        receiving->erase(entry);
+        receiving = nullptr;
+    }
+
+    Response *res; // valid while receiving
     Clock::time_point start;
     std::string body;
     std::size_t received = 0; // bytes of body so far
     bool done = false;        // answered: ignore whatever else arrives
     Reservation reservation;  // against the buffered bodies, covering body's capacity
+    Receiving *receiving;     // while the body is arriving
+    Receiving::iterator entry;
 };
 
 // A reply's body that the client has not taken yet.
@@ -213,7 +235,7 @@ struct Server::State {
             send(res, overloaded("responses"), start, 0, true);
             return;
         }
-        auto pending = std::make_shared<PendingRender>(buffered_bodies);
+        auto pending = std::make_shared<PendingRender>(buffered_bodies, receiving, res);
         pending->start = start;
         if (!pending->reservation.resize(expected, config.max_buffered_bodies)) {
             send(res, overloaded("request bodies"), start, 0, true);
@@ -265,8 +287,37 @@ struct Server::State {
         send(res, std::move(reply), pending.start, pending.received, false);
     }
 
+    // Answers 408 to the requests whose bodies have taken longer than the
+    // receive timeout to arrive, and closes their connections. Called by a
+    // timer on the event loop.
+    void expire() noexcept {
+        const auto now = Clock::now();
+        while (!receiving.empty() && now - receiving.front()->start >= config.receive_timeout) {
+            PendingRender &pending = *receiving.front();
+            Response *res = pending.res;
+            drop(pending);
+            guard(res, [&] {
+                res->cork([&] {
+                    send(res,
+                         error_reply(408, "request_timeout",
+                                     "the request took longer than " +
+                                         std::to_string(config.receive_timeout.count()) + " ms to arrive"),
+                         pending.start, pending.received, true);
+                });
+            });
+        }
+    }
+
+    // How often expire() runs: often enough to answer within a tenth of the
+    // receive timeout, or a second.
+    int expire_interval_ms() const {
+        const auto tenth = config.receive_timeout.count() / 10;
+        return static_cast<int>(std::clamp<decltype(tenth)>(tenth, 10, 1000));
+    }
+
     // Frees a request's body, which is answered or given up on.
     static void drop(PendingRender &pending) {
+        pending.finish();
         pending.done = true;
         std::string().swap(pending.body);
         pending.reservation.release();
@@ -281,6 +332,7 @@ struct Server::State {
     bool refusing = false; // over the connection cap since the last warning
     std::uint64_t buffered_bodies = 0;
     std::uint64_t buffered_responses = 0;
+    Receiving receiving;
 };
 
 Server::Server(const Config &config, Logger &log) : state_(std::make_unique<State>(config, log)) {}
@@ -312,7 +364,18 @@ bool Server::run(const std::function<void(int)> &on_listen) {
         return false;
     }
 
-    close_ = [&app] { app.close(); };
+    // Answers requests whose bodies arrive too slowly. uWebSockets' own idle
+    // timeout is reset as body bytes arrive, so it does not bound the total.
+    us_timer_t *timer = us_create_timer(reinterpret_cast<us_loop_t *>(uWS::Loop::get()), 0, sizeof(State *));
+    *static_cast<State **>(us_timer_ext(timer)) = &state;
+    const int interval = state.expire_interval_ms();
+    us_timer_set(
+        timer, [](us_timer_t *t) { (*static_cast<State **>(us_timer_ext(t)))->expire(); }, interval, interval);
+
+    close_ = [&app, timer] {
+        us_timer_close(timer);
+        app.close();
+    };
     loop_.store(uWS::Loop::get());
     on_listen(us_socket_local_port(0, reinterpret_cast<us_socket_t *>(listen_socket)));
     app.run();

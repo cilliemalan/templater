@@ -49,6 +49,8 @@ std::string_view status_line(int status) {
         return "404 Not Found";
     case 405:
         return "405 Method Not Allowed";
+    case 408:
+        return "408 Request Timeout";
     case 413:
         return "413 Content Too Large";
     case 422:

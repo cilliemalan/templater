@@ -82,6 +82,7 @@ known.
 | 404 | `template_not_cached` | The hash is not in the cache: send the template |
 | 404 | `not_found` | Any path but `/render` |
 | 405 | `method_not_allowed` | `/render` with a method other than `POST` |
+| 408 | `request_timeout` | The body took longer than `TEMPLATER_RECEIVE_TIMEOUT` to arrive. The connection is closed |
 | 413 | `body_too_large` | The body is over `TEMPLATER_MAX_BODY_SIZE`. The connection is closed |
 | 413 | `template_too_large`, `data_too_large`, `json_too_deep` | Over the other limits |
 | 422 | `template_invalid` | The template does not parse |
@@ -92,10 +93,24 @@ known.
 | 503 | `overloaded` | Request bodies being received, or replies not yet taken by slow clients, are over `TEMPLATER_MAX_BUFFERED_BODIES` or `TEMPLATER_MAX_BUFFERED_RESPONSES`, with `Retry-After`. When the body was not read, the connection is closed |
 
 A connection serves one request at a time; open more connections for parallel
-renders. Each request is parsed, rendered and answered on the one event-loop
+renders. Requests sent back to back on one connection are answered in order,
+but a request that arrives while the previous reply is still being sent (the
+client has not read it yet) closes the connection: there is no pipelining.
+Each request is parsed, rendered and answered on the one event-loop
 thread as soon as its body is complete, with no queue, so a slow render delays
 the others by at most the render timeout. A request whose connection closes
 before it is answered is logged with `status=0 error=aborted`. Bodies may be sent with `Content-Length` or chunked.
+
+Slow clients are cut off:
+
+- A connection must send a request's headers within 10 seconds of opening or
+  of the previous reply. This, and the 10 second idle timeout while a body
+  arrives, are fixed by uWebSockets. That idle timeout is reset whenever
+  160 KiB more of the body arrives, so on its own it does not bound how long a
+  body takes.
+- So a request's body must also arrive in full within
+  `TEMPLATER_RECEIVE_TIMEOUT` of its headers, or it is answered
+  `408 request_timeout` and the connection is closed.
 
 Memory for requests in flight is capped:
 
@@ -125,6 +140,7 @@ variable, or an invalid value, stops startup with an error naming it.
 | `TEMPLATER_MAX_JSON_NESTING` | `64` | Arrays and objects in the request body, the body included |
 | `TEMPLATER_MAX_STEPS` | `1000000` | Per render |
 | `TEMPLATER_RENDER_TIMEOUT` | `100ms` | Parse and render |
+| `TEMPLATER_RECEIVE_TIMEOUT` | `30s` | For a request's body to arrive, from its headers |
 | `TEMPLATER_MAX_CONNECTIONS` | `1024` | More are closed on accept |
 | `TEMPLATER_MAX_BUFFERED_BODIES` | `256MiB` | Total of request bodies being received |
 | `TEMPLATER_MAX_BUFFERED_RESPONSES` | `256MiB` | Total of replies not yet taken by clients |
