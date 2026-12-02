@@ -9,6 +9,13 @@
 
 namespace templater {
 
+// How /render authenticates clients. Both modes other than none need TLS.
+enum class AuthMode {
+    none,        // anyone who can connect
+    key,         // Authorization: Bearer <key>, with a key from the keys file
+    client_cert, // a TLS client certificate signed by the configured CA
+};
+
 // Every setting of the service, initialised to its default. load_config()
 // documents the environment variable of each.
 struct Config {
@@ -21,6 +28,11 @@ struct Config {
     std::string tls_cert_file;
     std::string tls_key_file;
     bool tls() const { return !tls_cert_file.empty(); }
+
+    // Who may render. Health and metrics stay open in every mode.
+    AuthMode auth = AuthMode::none;
+    std::string keys_file;      // key mode: bearer keys, one per line
+    std::string client_ca_file; // client-cert mode: PEM certificates of the CAs to trust
 
     std::size_t max_template = std::size_t{1} << 20; // bytes, UTF-8 as decoded
     std::size_t max_data = std::size_t{100} << 10;   // bytes of JSON as sent
@@ -63,6 +75,9 @@ constexpr std::size_t kStackReserve = std::size_t{256} << 10;
 //   TEMPLATER_CACHE_DIR               directory for the template cache
 //   TEMPLATER_TLS_CERT_FILE           PEM certificate chain; needs the key file
 //   TEMPLATER_TLS_KEY_FILE            PEM private key, unencrypted; needs the certificate file
+//   TEMPLATER_AUTH                    none (the default), key or client-cert; key and client-cert need TLS
+//   TEMPLATER_KEYS_FILE               bearer keys, one per line; key mode only, and needed by it
+//   TEMPLATER_TLS_CLIENT_CA_FILE      PEM CA certificates; client-cert mode only, and needed by it
 //   TEMPLATER_MAX_TEMPLATE_SIZE       size
 //   TEMPLATER_MAX_DATA_SIZE           size
 //   TEMPLATER_MAX_BODY_SIZE           size

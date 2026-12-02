@@ -1,5 +1,6 @@
 #include "templater/server.h"
 
+#include "templater/auth.h"
 #include "templater/cache.h"
 #include "templater/render_service.h"
 #include "templater/tls.h"
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -125,8 +127,8 @@ public:
     using Response = uWS::HttpResponse<SSL>;
     using Pending = PendingRender<SSL>;
 
-    Http(const Config &config, Logger &log)
-        : config(config), log(log),
+    Http(const Config &config, Logger &log, std::optional<KeySet> keys)
+        : config(config), log(log), keys(std::move(keys)),
           cache(config.cache_directory, CacheLimits{config.cache_max_bytes, config.cache_max_entries},
                 [&log](const std::string &message) { log.warn("cache: " + message); }),
           service(this->config, cache) {}
@@ -149,6 +151,7 @@ public:
         if (!reply.hash.empty()) res->writeHeader("Template-Hash", reply.hash);
         if (!allow.empty()) res->writeHeader("Allow", allow);
         if (reply.retry_after != 0) res->writeHeader("Retry-After", static_cast<std::uint64_t>(reply.retry_after));
+        if (!reply.www_authenticate.empty()) res->writeHeader("WWW-Authenticate", reply.www_authenticate);
 
         auto pending = std::make_shared<PendingReply>(buffered_responses);
         pending->body = std::move(reply.body);
@@ -251,8 +254,40 @@ public:
                            "the request body is larger than " + std::to_string(config.max_body) + " bytes");
     }
 
+    // Whether the client may render, by the configured mode. Decided from the
+    // headers and the TLS session alone, before any of the body is read.
+    bool authorized(Response *res, uWS::HttpRequest *req) const {
+        switch (config.auth) {
+        case AuthMode::none:
+            return true;
+        case AuthMode::key:
+            return keys && keys->authorizes(req->getHeader("authorization"));
+        case AuthMode::client_cert:
+            if constexpr (SSL) {
+                return has_verified_client_certificate(static_cast<const ::SSL *>(res->getNativeHandle()));
+            }
+            return false;
+        }
+        return false;
+    }
+
+    Reply unauthorized() const {
+        if (config.auth == AuthMode::key) {
+            Reply reply = error_reply(401, "unauthorized", "send Authorization: Bearer with a valid key");
+            reply.www_authenticate = "Bearer";
+            return reply;
+        }
+        return error_reply(401, "unauthorized", "a client certificate signed by the trusted CA is required");
+    }
+
     void render(Response *res, uWS::HttpRequest *req) {
         const auto start = Clock::now();
+
+        // Nothing of the body is read for a client that may not render.
+        if (!authorized(res, req)) {
+            send(res, unauthorized(), start, 0, true);
+            return;
+        }
 
         // Refuse a body that says it is too large before any of it is read.
         std::size_t expected = 0;
@@ -459,6 +494,10 @@ public:
         if constexpr (SSL) {
             options.cert_file_name = config.tls_cert_file.c_str();
             options.key_file_name = config.tls_key_file.c_str();
+            // uSockets then asks for a client certificate with SSL_VERIFY_PEER
+            // alone: a client without one completes the handshake, and one
+            // whose certificate fails verification does not.
+            if (config.auth == AuthMode::client_cert) options.ca_file_name = config.client_ca_file.c_str();
         }
         uWS::TemplatedApp<SSL> app(options);
         if (app.constructorFailed()) {
@@ -471,6 +510,13 @@ public:
             auto *context = static_cast<SSL_CTX *>(app.getNativeHandle());
             SSL_CTX_set_min_proto_version(context, TLS1_2_VERSION);
             SSL_CTX_set_max_proto_version(context, TLS1_3_VERSION);
+            // No session resumption: no server-side cache and no tickets, in
+            // TLS 1.2 or 1.3. A resumed session would skip the certificate
+            // checks, and with a client CA and no session ID context, OpenSSL
+            // fails every handshake that tries to resume.
+            SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
+            SSL_CTX_set_options(context, SSL_OP_NO_TICKET);
+            SSL_CTX_set_num_tickets(context, 0);
         }
         app.filter([this](auto *res, int change) { connection(res, change); });
         app.post("/render", [this](auto *res, auto *req) { guard(res, [&] { render(res, req); }); });
@@ -526,6 +572,7 @@ public:
 
     Config config;
     Logger &log;
+    std::optional<KeySet> keys; // in key mode
     TemplateCache cache;
     RenderService service;
 
@@ -553,11 +600,16 @@ struct Server::State {
 
 
 Server::Server(const Config &config, Logger &log) : state_(std::make_unique<State>()) {
+    std::optional<KeySet> keys;
+    if (config.auth == AuthMode::key) keys = KeySet::load(config.keys_file);
+    if (config.auth == AuthMode::client_cert) check_client_ca_file(config.client_ca_file);
     if (config.tls()) {
         check_tls_files(config.tls_cert_file, config.tls_key_file);
-        state_->engine = std::make_unique<Http<true>>(config, log);
+        state_->engine = std::make_unique<Http<true>>(config, log, std::move(keys));
     } else {
-        state_->engine = std::make_unique<Http<false>>(config, log);
+        // load_config() refuses this, but a Config may be made by hand.
+        if (config.auth != AuthMode::none) throw AuthError("authentication needs TLS");
+        state_->engine = std::make_unique<Http<false>>(config, log, std::move(keys));
     }
 }
 

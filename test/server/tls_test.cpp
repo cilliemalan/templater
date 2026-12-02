@@ -9,46 +9,6 @@ namespace {
 
 using namespace server_test;
 
-using ContextPtr = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
-
-// A client context that trusts `ca` only, between the given TLS versions.
-ContextPtr client_context(const Certificate &ca, int min_version = 0, int max_version = 0) {
-    ContextPtr context(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
-    X509_STORE_add_cert(SSL_CTX_get_cert_store(context.get()), ca.x509());
-    SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER, nullptr);
-    // So that the server, and not this client, decides what is too old.
-    SSL_CTX_set_security_level(context.get(), 0);
-    SSL_CTX_set_min_proto_version(context.get(), min_version);
-    SSL_CTX_set_max_proto_version(context.get(), max_version);
-    SSL_CTX_set_options(context.get(), SSL_OP_IGNORE_UNEXPECTED_EOF);
-    return context;
-}
-
-// A certificate and key written to files, and a server configured with them.
-class TlsFiles {
-public:
-    explicit TlsFiles(const Certificate &certificate)
-        : cert_(directory_.path() + "/cert.pem"), key_(directory_.path() + "/key.pem") {
-        write_file(cert_, certificate.cert_pem());
-        write_file(key_, certificate.key_pem());
-    }
-
-    std::string cert() const { return cert_; }
-    std::string key() const { return key_; }
-
-    templater::Config config() const {
-        templater::Config config;
-        config.tls_cert_file = cert_;
-        config.tls_key_file = key_;
-        return config;
-    }
-
-private:
-    TempDirectory directory_;
-    std::string cert_;
-    std::string key_;
-};
-
 TEST(Tls, RendersOverTlsOnOneConnection) {
     const Certificate certificate;
     const TlsFiles files(certificate);

@@ -139,6 +139,16 @@ const std::vector<Setting> &settings() {
         {"CACHE_DIR", "a directory", path(&Config::cache_directory)},
         {"TLS_CERT_FILE", "a file", path(&Config::tls_cert_file)},
         {"TLS_KEY_FILE", "a file", path(&Config::tls_key_file)},
+        {"AUTH", "none, key or client-cert",
+         [](std::string_view text, Config &config) {
+             if (text == "none") config.auth = AuthMode::none;
+             else if (text == "key") config.auth = AuthMode::key;
+             else if (text == "client-cert") config.auth = AuthMode::client_cert;
+             else return false;
+             return true;
+         }},
+        {"KEYS_FILE", "a file", path(&Config::keys_file)},
+        {"TLS_CLIENT_CA_FILE", "a file", path(&Config::client_ca_file)},
         {"MAX_TEMPLATE_SIZE", "a size under 4 GiB", size(&Config::max_template, std::min(kSizeMax, kTemplateMax))},
         {"MAX_DATA_SIZE", "a size", size(&Config::max_data, std::min(kSizeMax, kHuge))},
         {"MAX_BODY_SIZE", "a size", size(&Config::max_body, std::min(kSizeMax, kHuge))},
@@ -198,6 +208,31 @@ Config load_config(const char *const *environment, std::optional<std::size_t> st
     if (config.tls_cert_file.empty() != config.tls_key_file.empty()) {
         throw ConfigError(config.tls_cert_file.empty() ? "TEMPLATER_TLS_KEY_FILE needs TEMPLATER_TLS_CERT_FILE"
                                                        : "TEMPLATER_TLS_CERT_FILE needs TEMPLATER_TLS_KEY_FILE");
+    }
+
+    switch (config.auth) {
+    case AuthMode::none:
+        break;
+    case AuthMode::key:
+        if (!config.tls()) throw ConfigError("TEMPLATER_AUTH=key needs TLS: set TEMPLATER_TLS_CERT_FILE and TEMPLATER_TLS_KEY_FILE");
+        if (config.keys_file.empty()) throw ConfigError("TEMPLATER_AUTH=key needs TEMPLATER_KEYS_FILE");
+        break;
+    case AuthMode::client_cert:
+        if (!config.tls()) {
+            throw ConfigError(
+                "TEMPLATER_AUTH=client-cert needs TLS: set TEMPLATER_TLS_CERT_FILE and TEMPLATER_TLS_KEY_FILE");
+        }
+        if (config.client_ca_file.empty()) {
+            throw ConfigError("TEMPLATER_AUTH=client-cert needs TEMPLATER_TLS_CLIENT_CA_FILE");
+        }
+        break;
+    }
+    // A setting that would be ignored is more likely a mistake.
+    if (!config.keys_file.empty() && config.auth != AuthMode::key) {
+        throw ConfigError("TEMPLATER_KEYS_FILE is only for TEMPLATER_AUTH=key");
+    }
+    if (!config.client_ca_file.empty() && config.auth != AuthMode::client_cert) {
+        throw ConfigError("TEMPLATER_TLS_CLIENT_CA_FILE is only for TEMPLATER_AUTH=client-cert");
     }
 
     if (stack_size) {

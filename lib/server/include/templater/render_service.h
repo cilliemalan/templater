@@ -22,6 +22,7 @@ struct Reply {
     std::size_t template_bytes = 0;
     std::size_t output_bytes = 0;
     int retry_after = 0; // seconds, sent as Retry-After when not 0
+    std::string_view www_authenticate; // sent as WWW-Authenticate when not empty
 };
 
 // A reply carrying the error {"error": code, "message": message}, with the line

@@ -165,13 +165,13 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 
 - [x] Build uSockets with OpenSSL (`LIBUS_USE_OPENSSL` instead of `LIBUS_NO_SSL`, and compile `crypto/sni_tree.cpp`). Run either `uWS::App` or `uWS::SSLApp` behind one interface.
 - [x] TLS 1.2 and 1.3, PEM cert and key files. Check at startup that they load and match. Rotation is a restart.
-- [ ] `TEMPLATER_AUTH=none|key|client-cert`, exactly one mode. TLS is optional with `none` and **mandatory** otherwise: refuse to start without it.
-- [ ] `key` mode: `Authorization: Bearer <key>`, checked before the body is read. Keys come from `TEMPLATER_KEYS_FILE`, one per line, so they can be rotated. Refuse to start if it is empty. Compare in constant time.
-- [ ] `client-cert` mode: any certificate signed by the configured CA is accepted. Refuse to start without a CA. The handshake accepts clients without a certificate, and `/render` answers them 401, checked before the body is read. A certificate that fails verification still fails the handshake.
-- [ ] **Security:** authorize a render only when the native `SSL` handle has a peer certificate **and** `SSL_get_verify_result` is `X509_V_OK`. The verify result alone is also OK when no certificate was sent.
-- [ ] Turn TLS session resumption off on the native `SSL_CTX` (no cache, no tickets). Tested: with the uSockets defaults and a client CA, every client that tries to resume fails the handshake, because no session ID context is set.
-- [ ] Test client-cert mode with: no certificate, wrong CA, expired, self-signed, wrong key usage, valid. Only the valid one may render. Without a certificate, `/render` is 401 while `/healthz` and `/metrics` work.
-- [ ] Test that `key` and `client-cert` refuse plaintext, and every refused startup combination.
+- [x] `TEMPLATER_AUTH=none|key|client-cert`, exactly one mode. TLS is optional with `none` and **mandatory** otherwise: refuse to start without it.
+- [x] `key` mode: `Authorization: Bearer <key>`, checked before the body is read. Keys come from `TEMPLATER_KEYS_FILE`, one per line, so they can be rotated. Refuse to start if it is empty. Compare in constant time.
+- [x] `client-cert` mode: any certificate signed by the configured CA is accepted. Refuse to start without a CA. The handshake accepts clients without a certificate, and `/render` answers them 401, checked before the body is read. A certificate that fails verification still fails the handshake.
+- [x] **Security:** authorize a render only when the native `SSL` handle has a peer certificate **and** `SSL_get_verify_result` is `X509_V_OK`. The verify result alone is also OK when no certificate was sent.
+- [x] Turn TLS session resumption off on the native `SSL_CTX` (no cache, no tickets). Tested: with the uSockets defaults and a client CA, every client that tries to resume fails the handshake, because no session ID context is set.
+- [x] Test client-cert mode with: no certificate, wrong CA, expired, self-signed, wrong key usage, valid. Only the valid one may render. Without a certificate, `/render` is 401 while `/healthz` and `/metrics` work. (They are not 401 yet; phase 8 must extend `ClientCertAuth.WithoutACertificateOnlyRenderIsRefused` to expect 200.)
+- [x] Test that `key` and `client-cert` refuse plaintext, and every refused startup combination.
 
 ## 8. Health and metrics
 

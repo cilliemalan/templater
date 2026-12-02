@@ -1,3 +1,4 @@
+#include "templater/auth.h"
 #include "templater/config.h"
 #include "templater/log.h"
 #include "templater/server.h"
@@ -24,7 +25,10 @@ int main() {
              std::to_string(config.max_data) + " bytes, " + std::to_string(config.max_steps) + " steps and " +
              std::to_string(config.render_timeout.count()) + " ms per render, cache of " +
              std::to_string(config.cache_max_bytes) + " bytes in " + config.cache_directory + ", " +
-             (config.tls() ? "TLS" : "plain HTTP"));
+             (config.tls() ? "TLS" : "plain HTTP") + ", authentication " +
+             (config.auth == templater::AuthMode::key           ? "by key"
+              : config.auth == templater::AuthMode::client_cert ? "by client certificate"
+                                                                : "none"));
 
     std::unique_ptr<templater::Server> server;
     try {
@@ -34,6 +38,9 @@ int main() {
         return 1;
     } catch (const templater::TlsError &error) {
         log.error(std::string("TLS: ") + error.what());
+        return 1;
+    } catch (const templater::AuthError &error) {
+        log.error(std::string("authentication: ") + error.what());
         return 1;
     }
     // Before listening, so that no signal finds the default action.

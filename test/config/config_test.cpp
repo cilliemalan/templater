@@ -136,6 +136,8 @@ TEST(Config, RejectsInvalidValuesNamingTheVariable) {
              "TEMPLATER_MAX_JSON_NESTING=100001", "TEMPLATER_MAX_CONNECTIONS=0", "TEMPLATER_CACHE_MAX_ENTRIES=0",
              "TEMPLATER_CACHE_MAX_SIZE=0B", "TEMPLATER_LOG_REQUESTS=yes", "TEMPLATER_LOG_REQUESTS=TRUE",
              "TEMPLATER_LOG_REQUESTS", "TEMPLATER_CACHE_DIR=", "TEMPLATER_TLS_CERT_FILE=", "TEMPLATER_TLS_KEY_FILE=",
+             "TEMPLATER_AUTH=", "TEMPLATER_AUTH=Key", "TEMPLATER_AUTH=client_cert", "TEMPLATER_AUTH=mtls",
+             "TEMPLATER_KEYS_FILE=", "TEMPLATER_TLS_CLIENT_CA_FILE=",
          }) {
         const std::string name = std::string(variable).substr(0, std::string(variable).find('='));
         const std::string message = failure({variable});
@@ -157,6 +159,59 @@ TEST(Config, TlsNeedsBothCertificateAndKey) {
     EXPECT_EQ(failure({"TEMPLATER_TLS_CERT_FILE=/c.pem"}), "TEMPLATER_TLS_CERT_FILE needs TEMPLATER_TLS_KEY_FILE");
     EXPECT_EQ(failure({"TEMPLATER_TLS_KEY_FILE=/k.pem"}), "TEMPLATER_TLS_KEY_FILE needs TEMPLATER_TLS_CERT_FILE");
     EXPECT_TRUE(load({"TEMPLATER_TLS_CERT_FILE=/c.pem", "TEMPLATER_TLS_KEY_FILE=/k.pem"}).tls());
+}
+
+TEST(Config, AuthModes) {
+    const std::string cert = "TEMPLATER_TLS_CERT_FILE=/c.pem";
+    const std::string key = "TEMPLATER_TLS_KEY_FILE=/k.pem";
+    EXPECT_EQ(load({}).auth, templater::AuthMode::none);
+    EXPECT_EQ(load({"TEMPLATER_AUTH=none"}).auth, templater::AuthMode::none);
+    EXPECT_EQ(load({"TEMPLATER_AUTH=none", cert, key}).auth, templater::AuthMode::none);
+
+    const Config keyed = load({"TEMPLATER_AUTH=key", "TEMPLATER_KEYS_FILE=/keys", cert, key});
+    EXPECT_EQ(keyed.auth, templater::AuthMode::key);
+    EXPECT_EQ(keyed.keys_file, "/keys");
+    const Config certified = load({"TEMPLATER_AUTH=client-cert", "TEMPLATER_TLS_CLIENT_CA_FILE=/ca.pem", cert, key});
+    EXPECT_EQ(certified.auth, templater::AuthMode::client_cert);
+    EXPECT_EQ(certified.client_ca_file, "/ca.pem");
+}
+
+TEST(Config, RefusesEveryUnsafeAuthCombination) {
+    const std::string cert = "TEMPLATER_TLS_CERT_FILE=/c.pem";
+    const std::string key = "TEMPLATER_TLS_KEY_FILE=/k.pem";
+    // Without TLS, keys and certificates would cross the network in the clear.
+    const std::string key_needs_tls = "TEMPLATER_AUTH=key needs TLS: set TEMPLATER_TLS_CERT_FILE and TEMPLATER_TLS_KEY_FILE";
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=key", "TEMPLATER_KEYS_FILE=/keys"}), key_needs_tls);
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=key"}), key_needs_tls);
+    const std::string cert_needs_tls =
+        "TEMPLATER_AUTH=client-cert needs TLS: set TEMPLATER_TLS_CERT_FILE and TEMPLATER_TLS_KEY_FILE";
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=client-cert", "TEMPLATER_TLS_CLIENT_CA_FILE=/ca.pem"}), cert_needs_tls);
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=client-cert"}), cert_needs_tls);
+    // Half of TLS is refused before the mode is looked at.
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=key", "TEMPLATER_KEYS_FILE=/keys", cert}),
+              "TEMPLATER_TLS_CERT_FILE needs TEMPLATER_TLS_KEY_FILE");
+
+    // Each mode needs its own file.
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=key", cert, key}), "TEMPLATER_AUTH=key needs TEMPLATER_KEYS_FILE");
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=client-cert", cert, key}),
+              "TEMPLATER_AUTH=client-cert needs TEMPLATER_TLS_CLIENT_CA_FILE");
+
+    // And only its own: a file another mode would use means a misconfiguration.
+    for (const std::string mode : {"", "TEMPLATER_AUTH=none", "TEMPLATER_AUTH=client-cert"}) {
+        std::vector<std::string> variables = {"TEMPLATER_KEYS_FILE=/keys", cert, key};
+        if (!mode.empty()) variables.push_back(mode);
+        if (mode == "TEMPLATER_AUTH=client-cert") variables.push_back("TEMPLATER_TLS_CLIENT_CA_FILE=/ca.pem");
+        std::vector<const char *> environment;
+        for (const auto &v : variables) environment.push_back(v.c_str());
+        environment.push_back(nullptr);
+        EXPECT_THROW(templater::load_config(environment.data(), kStack), ConfigError) << mode;
+    }
+    EXPECT_EQ(failure({"TEMPLATER_KEYS_FILE=/keys"}), "TEMPLATER_KEYS_FILE is only for TEMPLATER_AUTH=key");
+    EXPECT_EQ(failure({"TEMPLATER_TLS_CLIENT_CA_FILE=/ca.pem", cert, key}),
+              "TEMPLATER_TLS_CLIENT_CA_FILE is only for TEMPLATER_AUTH=client-cert");
+    EXPECT_EQ(failure({"TEMPLATER_AUTH=key", "TEMPLATER_KEYS_FILE=/keys", "TEMPLATER_TLS_CLIENT_CA_FILE=/ca.pem",
+                       cert, key}),
+              "TEMPLATER_TLS_CLIENT_CA_FILE is only for TEMPLATER_AUTH=client-cert");
 }
 
 TEST(Config, TheFirstOfDuplicatesCounts) {

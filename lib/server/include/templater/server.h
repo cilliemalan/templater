@@ -11,7 +11,9 @@ namespace templater {
 
 // The HTTP server, over TLS 1.2 or 1.3 when a certificate is configured:
 //
-//   POST /render   renders a template (see RenderService)
+//   POST /render   renders a template (see RenderService), once authorized
+//                  by the configured mode: 401 otherwise, decided before the
+//                  body is read, and the connection is closed
 //   /render        405 for any other method
 //   anything else  404
 //
@@ -28,11 +30,13 @@ namespace templater {
 // either cap, requests are answered 503 overloaded.
 class Server {
 public:
-    // Opens the template cache in the configured directory, and checks the
-    // TLS certificate and key when TLS is configured. Throws
+    // Loads the keys file or checks the client CA file, as the auth mode
+    // needs, checks the TLS certificate and key when TLS is configured, and
+    // opens the template cache in the configured directory. Throws AuthError
+    // when the keys or CA cannot be used, or when auth is configured without
+    // TLS; TlsError when the certificate or key cannot be used; and
     // std::system_error when the cache cannot be opened, as when another
-    // process holds it, and TlsError when the certificate or key cannot be
-    // used.
+    // process holds it.
     Server(const Config &config, Logger &log);
     ~Server();
 

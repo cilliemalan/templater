@@ -128,11 +128,13 @@ struct Response {
 // One client connection, over TCP or TLS.
 class Client {
 public:
-    // Over TLS with this context: connected() is false when the handshake fails.
-    Client(int port, SSL_CTX *tls) : Client(port) {
+    // Over TLS with this context, offering to resume `session` when given:
+    // connected() is false when the handshake fails.
+    Client(int port, SSL_CTX *tls, SSL_SESSION *session = nullptr) : Client(port) {
         if (!connected_) return;
         ssl_ = SSL_new(tls);
         SSL_set_fd(ssl_, fd_);
+        if (session != nullptr) SSL_set_session(ssl_, session);
         SSL_set_tlsext_host_name(ssl_, "localhost");
         SSL_set1_host(ssl_, "localhost");
         connected_ = SSL_connect(ssl_) == 1;

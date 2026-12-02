@@ -79,6 +79,7 @@ known.
 |---|---|---|
 | 400 | `invalid_request` | The body is not a JSON object in strict JSON and UTF-8, has both or neither of `template` and `hash`, or a member of the wrong type or value |
 | 400 | `invalid_hash` | `hash` is not 64 lowercase hex characters |
+| 401 | `unauthorized` | No valid key (`key` mode, with `WWW-Authenticate: Bearer`) or no client certificate (`client-cert` mode). Decided before the body is read; the connection is closed |
 | 404 | `template_not_cached` | The hash is not in the cache: send the template |
 | 404 | `not_found` | Any path but `/render` |
 | 405 | `method_not_allowed` | `/render` with a method other than `POST` |
@@ -134,6 +135,9 @@ variable, or an invalid value, stops startup with an error naming it.
 | `TEMPLATER_CACHE_DIR` | `/cache` | Directory for the template cache |
 | `TEMPLATER_TLS_CERT_FILE` | none | PEM certificate chain, the server's certificate first. Needs the key file |
 | `TEMPLATER_TLS_KEY_FILE` | none | PEM private key, unencrypted. Needs the certificate file |
+| `TEMPLATER_AUTH` | `none` | `none`, `key` or `client-cert`. `key` and `client-cert` need TLS |
+| `TEMPLATER_KEYS_FILE` | none | Bearer keys, one per line. `key` mode only, and needed by it |
+| `TEMPLATER_TLS_CLIENT_CA_FILE` | none | PEM certificates of the CAs that sign client certificates. `client-cert` mode only, and needed by it |
 | `TEMPLATER_MAX_TEMPLATE_SIZE` | `1MiB` | Under 4 GiB |
 | `TEMPLATER_MAX_DATA_SIZE` | `100KiB` | Bytes of JSON as sent |
 | `TEMPLATER_MAX_BODY_SIZE` | `8MiB` | |
@@ -159,7 +163,26 @@ room: 256 KiB plus 4 KiB per level. Startup says how deep it may go.
 
 With a certificate and key, the server speaks only HTTPS, over TLS 1.2 or 1.3.
 Startup fails unless both files load and the key belongs to the certificate. To
-rotate them, replace the files and restart.
+rotate them, replace the files and restart. TLS sessions are never resumed
+(no session cache and no tickets), so every connection makes a full handshake.
+
+`TEMPLATER_AUTH` decides who may render. Only `POST /render` is guarded; other
+paths stay open in every mode. Both modes other than `none` refuse to start
+without TLS.
+
+- `key`: requests carry `Authorization: Bearer <key>`, with a key from
+  `TEMPLATER_KEYS_FILE`. The file holds one key per line; blank lines and
+  surrounding whitespace are ignored, and it must hold at least one key. A key
+  is 16 to 512 characters of letters, digits and `- . _ ~ + /`, optionally
+  ending in `=`, as `openssl rand -base64 32` makes. Keys are compared in
+  constant time and never logged. To rotate, add the new key and restart, move
+  the clients over, then remove the old key and restart.
+- `client-cert`: any client certificate that verifies against
+  `TEMPLATER_TLS_CLIENT_CA_FILE` is accepted, for client use (no
+  `extendedKeyUsage` without `clientAuth`, and `digitalSignature` or `keyAgreement` if
+  `keyUsage` is present). A certificate that fails verification (another CA,
+  expired, self-signed, the wrong usage) fails the handshake. A client without
+  a certificate can connect, but `/render` answers it `401`.
 
 SIGTERM or SIGINT shuts the server down gracefully: it stops accepting
 connections, closes idle ones, and gives requests whose bodies are arriving or
