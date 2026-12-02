@@ -30,6 +30,41 @@ build/templater
 curl http://localhost:3000/
 ```
 
+## Configuration
+
+Settings come from environment variables only. An unknown `TEMPLATER_`
+variable, or an invalid value, stops startup with an error naming it.
+
+| Variable | Default | |
+|---|---|---|
+| `TEMPLATER_LISTEN` | `0.0.0.0:3000` | Numeric address and port; IPv6 as `[::]:3000` |
+| `TEMPLATER_CACHE_DIR` | `/cache` | Directory for the template cache |
+| `TEMPLATER_MAX_TEMPLATE_SIZE` | `1MiB` | Under 4 GiB |
+| `TEMPLATER_MAX_DATA_SIZE` | `100KiB` | Bytes of JSON as sent |
+| `TEMPLATER_MAX_BODY_SIZE` | `8MiB` | |
+| `TEMPLATER_MAX_OUTPUT_SIZE` | `10MiB` | |
+| `TEMPLATER_MAX_NESTING` | `64` | Blocks and subexpressions, counted together |
+| `TEMPLATER_MAX_JSON_NESTING` | `64` | |
+| `TEMPLATER_MAX_STEPS` | `1000000` | Per render |
+| `TEMPLATER_RENDER_TIMEOUT` | `100ms` | Parse and render |
+| `TEMPLATER_MAX_CONNECTIONS` | `1024` | |
+| `TEMPLATER_MAX_BUFFERED_BODIES` | `256MiB` | Total |
+| `TEMPLATER_MAX_BUFFERED_RESPONSES` | `256MiB` | Total |
+| `TEMPLATER_CACHE_MAX_SIZE` | `1GiB` | Each file rounded up to 4 KiB |
+| `TEMPLATER_CACHE_MAX_ENTRIES` | `100000` | |
+| `TEMPLATER_SHUTDOWN_GRACE` | `10s` | May be `0s` |
+| `TEMPLATER_LOG_REQUESTS` | `true` | `true` or `false` |
+
+Counts are positive decimal integers. Sizes are counts, optionally followed by
+`B`, `KiB`, `MiB` or `GiB`. Durations are counts followed by `ms` or `s`.
+
+`TEMPLATER_MAX_NESTING` must leave the main thread's stack (`ulimit -s`) enough
+room: 256 KiB plus 4 KiB per level. Startup says how deep it may go.
+
+Logs are plain text on stdout, one line per event, each starting with the UTC
+time and a level. Anything untrusted in them is escaped, and template text,
+data, output and keys are never logged.
+
 ## Tests
 
 `ctest --preset release` (or `debug`, `sanitize`) runs everything:

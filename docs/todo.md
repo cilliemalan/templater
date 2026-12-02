@@ -93,8 +93,8 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 
 ## 4. Configuration and logging
 
-- [ ] Environment variables only, prefixed `TEMPLATER_`. An unknown `TEMPLATER_` variable or invalid value is a startup error naming it.
-- [ ] Every limit is configurable. Defaults:
+- [x] Environment variables only, prefixed `TEMPLATER_`. An unknown `TEMPLATER_` variable or invalid value is a startup error naming it.
+- [x] Every limit is configurable. Defaults:
 
   | Setting | Default |
   |---|---|
@@ -114,10 +114,10 @@ Templates live on disk so process memory does not grow. The OS page cache decide
   | Cache entries | 100,000 |
   | Shutdown grace period | 10 s |
 
-- [ ] Reject limits that would make the parser's nesting bound unsafe for the main thread's stack size.
-- [ ] Plain text logs on stdout, every line prefixed with the date and time (ISO 8601, UTC).
-- [ ] Log startup, shutdown, warnings, and one line per request: status, error code, hash, sizes, duration. Request lines can be turned off.
-- [ ] Never log template text, data, output or keys. Escape control characters in anything logged, so untrusted content cannot forge lines.
+- [x] Reject limits that would make the parser's nesting bound unsafe for the main thread's stack size.
+- [x] Plain text logs on stdout, every line prefixed with the date and time (ISO 8601, UTC).
+- [x] Log startup, shutdown, warnings, and one line per request: status, error code, hash, sizes, duration. Request lines can be turned off.
+- [x] Never log template text, data, output or keys. Escape control characters in anything logged, so untrusted content cannot forge lines.
 
 ## 5. Render endpoint (plain HTTP)
 
@@ -141,6 +141,7 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [ ] Scan the body once **before** building the JSON document: enforce the nesting limit, and measure `data` as sent against the data limit. A value `[[],[],...]` expands many times over in memory, so do not build a document from anything outside the four known fields.
 - [ ] Count body bytes as they arrive, including chunked bodies that have no `Content-Length`.
 - [ ] Reject an oversized body early and close the connection.
+- [ ] Log one line per request with `Logger::request`, and the cache's warnings through the `Logger`.
 - [ ] End-to-end tests: cache miss then supply then hit, both formats, every error, keep-alive, chunked bodies, bodies split across many packets.
 
 ## 6. Limits and overload

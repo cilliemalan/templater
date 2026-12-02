@@ -24,6 +24,10 @@ struct TemplateError {
 class Template {
 public:
     static constexpr std::size_t default_max_nesting = 64;
+    // An upper bound on the stack that parsing and rendering use for each
+    // level of nesting, the only part of either that recurses. Measured at
+    // about 1 KiB at most, under ASan; a test keeps it honest.
+    static constexpr std::size_t stack_per_nesting_level = 4096;
 
     Template();
     ~Template();

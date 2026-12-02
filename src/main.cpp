@@ -1,17 +1,34 @@
 #include "templater/config.h"
+#include "templater/log.h"
 #include "templater/server.h"
 
-#include <iostream>
+#include <unistd.h>
+
+#include <string>
 
 int main() {
-    const templater::Config config;
+    templater::Logger log;
+    templater::Config config;
+    try {
+        config = templater::load_config(environ, templater::main_stack_size());
+    } catch (const templater::ConfigError &error) {
+        log.error(std::string("configuration: ") + error.what());
+        return 1;
+    }
+    log.log_requests(config.log_requests);
+    log.info("starting: templates up to " + std::to_string(config.max_template) + " bytes, data up to " +
+             std::to_string(config.max_data) + " bytes, " + std::to_string(config.max_steps) + " steps and " +
+             std::to_string(config.render_timeout.count()) + " ms per render, cache of " +
+             std::to_string(config.cache_max_bytes) + " bytes in " + config.cache_directory);
+
     templater::Server server;
-    const bool listening = server.run(config, [&config](int port) {
+    const bool listening = server.run(config, [&](int port) {
         if (port != 0) {
-            std::cout << "Listening on " << templater::endpoint(config.address, port) << std::endl;
+            log.info("listening on " + templater::endpoint(config.address, port));
         } else {
-            std::cerr << "Failed to listen on " << templater::endpoint(config.address, config.port) << std::endl;
+            log.error("failed to listen on " + templater::endpoint(config.address, config.port));
         }
     });
+    if (listening) log.info("stopped");
     return listening ? 0 : 1;
 }

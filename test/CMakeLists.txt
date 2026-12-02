@@ -2,10 +2,12 @@ add_executable(testtemplater
     cache/cache_test.cpp
     cache/hash_test.cpp
     config/config_test.cpp
+    log/log_test.cpp
     engine/data_test.cpp
     engine/handlebars_test.cpp
     engine/hostile_test.cpp
     engine/render_test.cpp
+    engine/stack_test.cpp
     engine/template_test.cpp
     engine/value_test.cpp
     server/server_test.cpp
@@ -14,6 +16,7 @@ target_link_libraries(testtemplater PRIVATE
     templater_cache
     templater_config
     templater_engine
+    templater_log
     templater_server
     templater_warnings
     yyjson
