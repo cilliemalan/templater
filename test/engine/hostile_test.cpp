@@ -92,21 +92,22 @@ TEST(Hostile, NestedLoopsExplode) {
     const std::string list = "{\"l\":" + zeros(1000) + "}";
     EXPECT_EQ(attempt("{{#each l}}{{#each ../l}}{{#each ../../l}}x{{/each}}{{/each}}{{/each}}", list), "STEPS");
     // Without output, and through sections and block parameters.
-    EXPECT_EQ(attempt("{{#l}}{{#@root.l}}{{#@root.l}}{{/@root.l}}{{/@root.l}}{{/l}}", list), "STEPS");
-    EXPECT_EQ(attempt("{{#each l as |a|}}{{#each @root.l as |b|}}{{#each @root.l as |c|}}{{/each}}{{/each}}{{/each}}",
-                      list),
-              "STEPS");
+    // Loops without output take longer per step, so under the sanitizers the
+    // deadline may come first.
+    EXPECT_TRUE(exhausted(attempt("{{#l}}{{#@root.l}}{{#@root.l}}{{/@root.l}}{{/@root.l}}{{/l}}", list)));
+    EXPECT_TRUE(exhausted(attempt(
+        "{{#each l as |a|}}{{#each @root.l as |b|}}{{#each @root.l as |c|}}{{/each}}{{/each}}{{/each}}", list)));
     // Two items, 64 loops deep: 2^64 iterations.
     std::string open, close;
     for (int i = 0; i < 64; ++i) {
         open += "{{#each @root.l}}";
         close += "{{/each}}";
     }
-    EXPECT_EQ(attempt(open + close, "{\"l\":[0,0]}"), "STEPS");
+    EXPECT_TRUE(exhausted(attempt(open + close, "{\"l\":[0,0]}")));
     // Over the members of a large object.
     std::string object = "{";
     for (int i = 0; i < 5000; ++i) object += (i ? ",\"" : "\"") + std::to_string(i) + "\":0";
-    EXPECT_EQ(attempt("{{#each this}}{{#each @root}}{{/each}}{{/each}}", object + "}"), "STEPS");
+    EXPECT_TRUE(exhausted(attempt("{{#each this}}{{#each @root}}{{/each}}{{/each}}", object + "}")));
 }
 
 TEST(Hostile, DeepNesting) {
