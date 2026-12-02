@@ -278,4 +278,6 @@ build-fuzz/render_fuzzer -dict=test/fuzz/templates.dict build-fuzz/test/fuzz/cor
 that apply to us. `test/handlebars/import.js` explains how to regenerate it, and
 `test/engine/handlebars_test.cpp` lists where we differ, and why.
 
-`build/engine_bench` times the engine. See [docs/benchmarks.md](docs/benchmarks.md).
+`build/engine_bench` times the engine, and `test/bench/load-bench.sh` measures a
+running server's throughput and latency over keep-alive connections. See
+[docs/benchmarks.md](docs/benchmarks.md) for the numbers and what follows from them.

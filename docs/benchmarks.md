@@ -31,3 +31,49 @@ What follows from them:
   render, against the default deadline of 100 ms.
 - **Throughput.** On this machine, one replica does about 830 renders per
   second of 100 KB templates in the engine alone, before HTTP and the cache.
+
+## Load
+
+`test/bench/load-bench.sh` (release preset) starts the real binary on
+loopback, with request logging off and a fresh cache, and runs
+`build/load_bench` against it. Each connection is kept alive and sends one
+request at a time, waiting for each reply. The template is the 100 KB one
+above, with the same data, and its output is 103 KB. A **hash** request sends
+the template's hash and the data (955 bytes), so the server reads the template
+from the cache, parses and renders it. A **template** request sends the whole
+template every time (105 KB), as a client would that never uses the cache.
+Each row runs for 5 s. The client runs on the same machine, on other cores.
+
+Measured on 2026-12-02, on an Intel Core Ultra 7 155H, with GCC 13.3:
+
+| Request | Connections | Renders/s | p50 | p90 | p99 | Max |
+|---|---|---|---|---|---|---|
+| hash | 1 | 598 | 1.62 ms | 2.00 ms | 2.27 ms | 3.09 ms |
+| hash | 2 | 661 | 3.01 ms | 3.08 ms | 3.33 ms | 4.67 ms |
+| hash | 4 | 656 | 4.57 ms | 9.12 ms | 10.65 ms | 11.77 ms |
+| hash | 16 | 654 | 22.67 ms | 24.60 ms | 45.89 ms | 69.37 ms |
+| hash | 64 | 659 | 95.63 ms | 96.29 ms | 190.86 ms | 192.57 ms |
+| template | 1 | 435 | 2.28 ms | 2.35 ms | 2.93 ms | 3.23 ms |
+| template | 2 | 458 | 4.32 ms | 4.42 ms | 5.38 ms | 8.24 ms |
+| template | 4 | 458 | 6.55 ms | 13.07 ms | 13.49 ms | 18.47 ms |
+| template | 16 | 456 | 32.69 ms | 33.37 ms | 65.80 ms | 92.96 ms |
+| template | 64 | 453 | 138.67 ms | 140.27 ms | 277.08 ms | 316.55 ms |
+
+No request failed. What follows from them:
+
+- **One replica does about 660 renders/s of 100 KB templates by hash**, one
+  core's worth. HTTP, the envelope and the cache read cost about 0.3 ms per
+  request on top of the engine's 1.2 ms. Two connections are enough to keep
+  the replica busy: one request is on the wire while the other renders.
+- **1,000 renders/s takes 2 replicas** at about 76% load each, and 3 to keep
+  that rate with one replica down or with room for bursts. Smaller templates
+  go further: the cost of a render is close to proportional to template size.
+- **Sending the template every time costs about 30% of throughput** (455
+  renders/s), for receiving, scanning and hashing 105 KB per request. Clients
+  should send the hash first, and the template only on `template_not_cached`.
+- **Latency is queueing.** The replica renders one request at a time, so once
+  it is saturated, more connections only add waiting: p50 is about the number
+  of connections times the time of one render. Requests on a busy replica
+  can wait twice that (p99), because the event loop serves the connections
+  that are ready in batches. Size replicas for throughput, and keep the
+  connections per replica few.

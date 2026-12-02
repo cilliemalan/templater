@@ -49,9 +49,12 @@ add_test(NAME configure-refuses-non-linux
 set_tests_properties(configure-refuses-non-linux PROPERTIES
     PASS_REGULAR_EXPRESSION "builds for Linux only")
 
-# Not a test: run it by hand, in a release build.
+# Not tests: run them by hand, in a release build.
 add_executable(engine_bench bench/engine_bench.cpp)
 target_link_libraries(engine_bench PRIVATE templater_engine templater_warnings)
+
+add_executable(load_bench bench/load_bench.cpp)
+target_link_libraries(load_bench PRIVATE templater_warnings Threads::Threads)
 
 if(TEMPLATER_FUZZ)
     add_subdirectory(fuzz)
