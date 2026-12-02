@@ -64,6 +64,42 @@ The server computes the hash of every template it is sent and never trusts a
 client's. A template is cached once it parses, even if rendering it then
 fails. The cache is wiped on startup.
 
+A client in Python, with only the standard library. It keeps one connection
+open, and sends the template only when the server answers
+`template_not_cached`:
+
+```python
+import hashlib, http.client, json
+
+class Templater:
+    def __init__(self, host="localhost", port=3000):
+        self.connection = http.client.HTTPConnection(host, port, timeout=10)
+
+    def render(self, template, data, format="html"):
+        hash = hashlib.sha3_256(template.encode("utf-8")).hexdigest()
+        status, body = self._post({"hash": hash, "format": format, "data": data})
+        if status == 404 and json.loads(body)["error"] == "template_not_cached":
+            status, body = self._post({"template": template, "format": format, "data": data})
+        if status != 200:
+            raise RuntimeError(f"{status}: {body.decode()}")
+        return body.decode("utf-8")
+
+    def _post(self, envelope):
+        self.connection.request("POST", "/render", json.dumps(envelope),
+                                {"Content-Type": "application/json"})
+        response = self.connection.getresponse()
+        return response.status, response.read()
+
+print(Templater().render("Hello {{name}}!", {"name": "world"}))
+```
+
+For HTTPS use `http.client.HTTPSConnection`, with
+`ssl.create_default_context(cafile=...)` as its `context`. In `key` mode, add
+an `Authorization: Bearer <key>` header; in `client-cert` mode, load the
+client's certificate into the context with `load_cert_chain`. A client should
+retry `503` after `Retry-After` seconds, on another replica if it can, and
+reconnect when the server closes the connection.
+
 Success is `200` with the output as `text/html; charset=utf-8` or
 `text/plain; charset=utf-8`, and a `Template-Hash` header. Errors are JSON:
 
@@ -123,6 +159,170 @@ Memory for requests in flight is capped:
 - A reply counts against `TEMPLATER_MAX_BUFFERED_RESPONSES` for the bytes the
   client has not taken yet. While that total is at its cap, new requests are
   answered `503 overloaded` without being read or rendered.
+
+## Templates
+
+Templates are Handlebars, with the helpers of SendGrid's dynamic templates.
+A template must be valid UTF-8. Anything the server does not support is a
+`template_invalid` error with a line and column, never silently ignored.
+
+### Tags
+
+| Tag | |
+|---|---|
+| `{{name}}` | Output, escaped in `html` format |
+| `{{{name}}}`, `{{&name}}` | Output, never escaped |
+| `{{! note }}`, `{{!-- note --}}` | Comment; only the second form may contain `}}` |
+| `\{{` | A literal `{{` |
+| `{{~name~}}` | `~` on either side strips the whitespace next to the tag, newlines included |
+
+A block tag (`{{#...}}`, `{{else}}`, `{{/...}}`, `{{^...}}`) or a comment alone
+on its line takes the whole line with it, as in Handlebars.
+
+`html` escapes ``& < > " ' ` =`` as Handlebars does; `text` escapes nothing.
+
+### Values
+
+The data is any JSON value. Inside a template:
+
+- `name`, `a.b.c`, `a.[odd key]` look up fields. A missing field is blank and
+  falsy, at any depth; a lookup never reaches anything but the data.
+- `this` (or `.`) is the current context, `../` goes up one block, and
+  `@root` is the data itself.
+- Arrays and strings have `.length`. A string's length counts Unicode code
+  points.
+- Literals: `'string'` or `"string"`, numbers, `true`, `false`, `null`,
+  `undefined`.
+- Subexpressions: `(helper args...)` as an argument.
+
+Values print as JavaScript prints them: `1`, `0.1`, `1e+21`, `true`, and
+strings as they are. Integers beyond 2^53 print exactly as sent. Arrays print
+their items joined by commas, nested arrays flattened. `null`, missing
+fields and objects print blank, objects inside arrays too.
+
+`false`, `0`, `""`, `null`, missing and `[]` are falsy. Everything else,
+`{}` included, is truthy, in every block and helper.
+
+### Blocks
+
+| Block | |
+|---|---|
+| `{{#if x}}...{{else}}...{{/if}}` | `includeZero=true` makes `0` true |
+| `{{#unless x}}...{{/unless}}` | The opposite of `if` |
+| `{{#each list}}...{{else}}...{{/each}}` | Arrays, and objects in the order sent. `else` when there is nothing to loop over. Inside: `@index`, `@key`, `@first`, `@last`, and block params `as \|item i\|` |
+| `{{#with x}}...{{else}}...{{/with}}` | `x` as the context, `as \|name\|` to name it |
+| `{{#x}}...{{/x}}` | A section: loops over an array, otherwise renders with `x` as the context when it is truthy |
+| `{{^x}}...{{/x}}` | Renders when `x` is falsy |
+
+`{{else if ...}}` (or `{{else}}` with any block helper) chains another
+condition onto a block.
+
+### Helpers
+
+| Helper | Use | |
+|---|---|---|
+| `equals a b`, `notEquals a b` | inline, block, subexpression | JavaScript `==` on strings, numbers, booleans and null (`3` equals `"3"`). An array or object equals only itself. `notEquals` is always the opposite |
+| `greaterThan a b`, `lessThan a b` | inline, block, subexpression | JavaScript `>` and `<`. A comparison that is not numeric and not between two strings is false |
+| `and a b ...`, `or a b ...` | inline, block, subexpression | Two or more arguments, giving `true` or `false` |
+| `length x` | inline, subexpression | Code points of a string, items of an array, otherwise 0 |
+| `insert x "default=text"` | inline, subexpression | `x`, or the text when `x` is missing, null, `""` or `[]`. `"text"` without `default=` works too |
+| `formatDate date format [offset]` | inline, subexpression | See below |
+| `lookup x key` | inline, subexpression | The field or index `key` of `x` |
+
+Inline, the boolean helpers print `true` or `false`. As blocks they take an
+`else`: `{{#equals status "paid"}}Paid{{else}}Due{{/equals}}`.
+
+A name without arguments always reads data, even when a helper has that
+name: `{{length}}` is the field `length`. With arguments it calls the helper,
+and an unknown helper is an error.
+
+`formatDate` takes:
+
+- a date: a number or numeric string of milliseconds since 1970 (UTC), or an
+  ISO 8601 string, in UTC unless it has an offset. Missing, `null` and `""`
+  print nothing; anything else that is not a valid date between the years 0
+  and 9999 fails the render with `render_failed`.
+- a format of these tokens, in English:
+
+  | Token | | Token | |
+  |---|---|---|---|
+  | `YYYY`, `YY` | 2024, 24 | `HH`, `H` | 00–23 |
+  | `MMMM`, `MMM` | March, Mar | `hh`, `h` | 01–12 |
+  | `MM`, `M` | 03, 3 | `A` | AM, PM |
+  | `DD`, `D` | 05, 5 | `mm`, `m`, `ss`, `s` | Minutes, seconds |
+  | `dddd`, `ddd` | Tuesday, Tue | `ZZ`, `Z` | +0000, +00:00 |
+
+  Text in `[brackets]` prints as it is, brackets removed. Any other character
+  prints unchanged.
+- optionally, a fixed offset to show the date in: `Z`, `-0800` or `-08:00`.
+  The default is UTC. There are no named time zones and no daylight saving.
+
+```handlebars
+{{formatDate order.placed "dddd D MMMM YYYY [at] HH:mm" "+02:00"}}
+```
+
+### Not supported
+
+Partials of any kind (`{{> name}}`, inline partials), decorators, raw blocks
+(`{{{{raw}}}}`), `log`, and helpers of your own. Each is a parse error.
+
+### Limits
+
+A template may nest blocks and subexpressions `TEMPLATER_MAX_NESTING` deep.
+A render gets `TEMPLATER_MAX_STEPS` steps, where each tag evaluated and each
+piece of output costs a step, `TEMPLATER_MAX_OUTPUT_SIZE` bytes of output, and
+`TEMPLATER_RENDER_TIMEOUT` of wall-clock time for parsing and rendering
+together. Over any of them the render fails cleanly with `step_limit`,
+`output_too_large` or `render_timeout`, and no partial output is sent. A 1 MiB
+template of typical email markup takes about 370,000 steps and 13 ms (see
+[docs/benchmarks.md](docs/benchmarks.md)).
+
+### Differences from Handlebars
+
+Measured against handlebars.js 4.7.8, whose specification the tests import
+(`test/engine/handlebars_test.cpp` lists every difference):
+
+- `0` and `""` are falsy for `with` and sections too, not only `if`.
+- Objects print blank, rather than `[object Object]`.
+- Strings have no indexes (`s.[0]`, `lookup s 0`): JavaScript counts UTF-16
+  code units, which would split characters. For the same reason `.length` and
+  `length` count code points.
+- Integers beyond 2^53 stay exact.
+- A `null` context stays `null` inside nested blocks, where Handlebars
+  replaces it with `{}`.
+- `lookup` finds nothing for a key that is null, missing, an array or an
+  object, rather than converting it to a string.
+- A name without arguments is always data, never a helper call. Unknown
+  helpers, wrong argument counts and unknown `@` variables are parse errors,
+  not render-time surprises.
+- Whether an `else if` tag, or the `else` of `{{^x}}`, stands alone on its
+  line, and what a `~` beside them strips, is judged by the branch it belongs
+  to: Handlebars looks at the wrong branch.
+- `{{{x}}}}` is the output of `x` followed by `}`; Handlebars reads `}}}}` as
+  the end of a raw block.
+- No partials, decorators, raw blocks, `log` or custom helpers; `with`,
+  `lookup` and the SendGrid helpers are the only ones beside `if`, `unless`
+  and `each`.
+
+### Differences from SendGrid
+
+SendGrid's dynamic templates are Handlebars with the same helpers, but their
+edge cases are not specified. Templater defines them, and they may not match:
+
+- Truthiness is the same everywhere, as above: `[]` is falsy, `{}` truthy.
+- `equals` and `notEquals` follow JavaScript `==` on primitives, and never
+  coerce arrays or objects.
+- `greaterThan` and `lessThan` follow JavaScript, so two strings compare as
+  text (`"10"` is less than `"9"`).
+- `formatDate` reads numbers as **milliseconds**, takes only fixed offsets
+  (no time zone names or daylight saving), and fails the render on an invalid
+  date rather than printing something.
+- `length`, `insert` and `formatDate` work inline and as subexpressions, not
+  as blocks.
+- SendGrid's own substitutions, such as `{{{unsubscribe}}}`, are ordinary
+  data fields here: blank unless the data has them.
+- Templates can be any text: the server knows nothing of subjects, emails or
+  test data.
 
 ## Health and metrics
 
@@ -184,6 +384,8 @@ Counts are positive decimal integers. Sizes are counts, optionally followed by
 `TEMPLATER_MAX_NESTING` must leave the main thread's stack (`ulimit -s`) enough
 room: 256 KiB plus 4 KiB per level. Startup says how deep it may go.
 
+### TLS and authentication
+
 With a certificate and key, the server speaks only HTTPS, over TLS 1.2 or 1.3.
 Startup fails unless both files load and the key belongs to the certificate. To
 rotate them, replace the files and restart. TLS sessions are never resumed
@@ -243,6 +445,36 @@ container's memory limit. Size the volume above `TEMPLATER_CACHE_MAX_SIZE`.
 `TEMPLATER_LISTEN` takes numeric addresses only. The binary is linked
 statically against glibc, whose name resolution would need shared libraries
 the image does not have.
+
+## Scaling
+
+A replica runs on one thread, so it uses one core, and is scaled by running
+more replicas behind any HTTP load balancer. Give each replica one CPU.
+
+- **Throughput.** One replica renders about 660 templates of 100 KB per second
+  by hash, and about 455 when the template is sent every time
+  ([docs/benchmarks.md](docs/benchmarks.md)). The cost of a render is close to
+  proportional to the template's size. 1,000 renders/s of 100 KB templates
+  takes 2 replicas, and 3 to keep that rate with one down.
+- **Connections.** Two connections keep a replica busy. More only add queueing:
+  each request waits for the renders ahead of it. Spread clients' connections
+  across replicas rather than opening many to one.
+- **Caches.** Every replica has its own cache, which it locks: replicas cannot
+  share a cache directory, and each needs its own volume. A template cached on
+  one replica is a `template_not_cached` miss on the others the first time,
+  which the hash-then-supply flow answers by sending it once per replica. Load
+  balancing that keeps a client on the same replica raises the hit rate, but
+  nothing depends on it.
+- **Memory.** A replica's memory is bounded by its limits: request bodies
+  being received (`TEMPLATER_MAX_BUFFERED_BODIES`), replies not yet taken
+  (`TEMPLATER_MAX_BUFFERED_RESPONSES`), and the one render in progress, which
+  holds its template, data, parsed template (about 6 times the template's
+  size) and output. With the defaults, set a memory limit of about 600 MiB, or
+  lower the buffer limits to fit a smaller one. The cache is on disk, and the
+  page cache that holds it is the OS's to drop.
+- **Overload.** A replica over its buffer limits answers `503 overloaded`
+  with `Retry-After`; a client can retry on another. Point readiness probes
+  at `/healthz` with a timeout of a second or more.
 
 ## Tests
 
