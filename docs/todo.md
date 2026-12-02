@@ -72,4 +72,5 @@ Breaking changes are fine, but a request without the new members renders exactly
   language reference.
 - [x] GLOSSARY.md: dialect, problem, variable.
 - [x] Fuzz corpus and dictionary: the new members and syntax.
-- [ ] Publish a release, so the image is published with a version tag that Remailer can pin.
+- [x] Publish a release, so the image is published with a version tag that Remailer can pin
+  (v0.3.0: `ghcr.io/cilliemalan/templater:0.3.0`).
