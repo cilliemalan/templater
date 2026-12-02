@@ -362,6 +362,25 @@ TEST(Server, AnswersRequestsSentTogetherInOrder) {
     EXPECT_EQ(second->body, "two");
 }
 
+TEST(Server, DropsARequestAbortedWhileItsBodyArrives) {
+    RunningServer server;
+    {
+        Client client(server.port());
+        ASSERT_TRUE(client.send("POST /render HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{\"template\""));
+        // Time for the start of the body to be read.
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        EXPECT_EQ(round_trip(server.port(), post("/render", R"({"template": "x"})")).status, 200);
+    }
+    // The server carries on.
+    EXPECT_EQ(round_trip(server.port(), post("/render", R"({"template": "y"})")).body, "y");
+    server.stop();
+    std::size_t aborted = 0;
+    for (const auto &line : server.lines()) {
+        if (line.find(" INFO request status=0 error=aborted hash=- body=11 ") != std::string::npos) ++aborted;
+    }
+    EXPECT_EQ(aborted, 1u);
+}
+
 TEST(Server, FailsWhenThePortIsTaken) {
     RunningServer server;
     ASSERT_NE(server.port(), 0);

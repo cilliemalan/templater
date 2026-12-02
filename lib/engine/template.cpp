@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <memory_resource>
 #include <new>
@@ -75,6 +76,7 @@ std::string quoted(std::string_view text) {
 struct Failure {
     std::size_t offset;
     std::string message;
+    TemplateError::Kind kind = TemplateError::Kind::invalid;
 };
 
 [[noreturn]] void fail(std::size_t offset, std::string message) { throw Failure{offset, std::move(message)}; }
@@ -113,14 +115,20 @@ struct Token {
 // building the parts that are not supported.
 class Parser {
 public:
-    Parser(std::string_view source, std::pmr::memory_resource &memory, std::size_t max_nesting)
-        : source_(source), memory_(memory), max_nesting_(max_nesting) {}
+    Parser(std::string_view source, std::pmr::memory_resource &memory, std::size_t max_nesting,
+           std::chrono::steady_clock::time_point deadline)
+        : source_(source), memory_(memory), max_nesting_(max_nesting), deadline_(deadline) {}
 
     const Statement *parse() {
         const Statement *root = nullptr;
         tail_ = &root;
         bool escaped = false;
+        // Each turn reads one text or one tag, in time linear in its length.
+        std::size_t turns = 0;
         while (at_ < source_.size()) {
+            if (++turns % deadline_interval == 0 && std::chrono::steady_clock::now() >= deadline_) {
+                throw Failure{at_, "parsing took longer than the time allowed", TemplateError::Kind::deadline};
+            }
             if (escaped || !starts("{{")) {
                 escaped = content(escaped);
             } else {
@@ -932,6 +940,9 @@ private:
     const std::string_view source_;
     std::pmr::memory_resource &memory_;
     const std::size_t max_nesting_;
+    const std::chrono::steady_clock::time_point deadline_;
+    // How many texts and tags to read between looks at the clock.
+    static constexpr std::size_t deadline_interval = 256;
 
     std::size_t at_ = 0;  // the next byte to read
     std::size_t tag_ = 0; // where the current tag begins
@@ -976,7 +987,8 @@ Template::~Template() = default;
 Template::Template(Template &&) noexcept = default;
 Template &Template::operator=(Template &&) noexcept = default;
 
-bool Template::parse(std::string source, TemplateError &error, std::size_t max_nesting) {
+bool Template::parse(std::string source, TemplateError &error, std::size_t max_nesting,
+                     std::chrono::steady_clock::time_point deadline) {
     auto storage = std::make_unique<Storage>();
     storage->source = std::move(source);
     const std::string_view text = storage->source;
@@ -984,10 +996,11 @@ bool Template::parse(std::string source, TemplateError &error, std::size_t max_n
         if (text.size() > UINT32_MAX) fail(0, "template is too large");
         const std::size_t invalid = utf8::find_invalid(text);
         if (invalid != std::string_view::npos) fail(invalid, "template is not valid UTF-8");
-        Parser parser(text, storage->memory, max_nesting);
+        Parser parser(text, storage->memory, max_nesting, deadline);
         storage->root = parser.parse();
         storage->slot_count = parser.slot_count();
     } catch (const Failure &failure) {
+        error.kind = failure.kind;
         error.position = position_in(text, failure.offset);
         error.message = failure.message;
         return false;

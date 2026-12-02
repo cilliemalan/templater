@@ -8,6 +8,8 @@
 #include "templater/template.h"
 
 #include <chrono>
+#include <exception>
+#include <new>
 
 namespace templater {
 
@@ -51,6 +53,8 @@ std::string_view status_line(int status) {
         return "413 Content Too Large";
     case 422:
         return "422 Unprocessable Content";
+    case 500:
+        return "500 Internal Server Error";
     case 503:
         return "503 Service Unavailable";
     default:
@@ -69,6 +73,19 @@ Reply error_reply(int status, std::string_view code, std::string_view message, s
     }
     reply.body += "}";
     return reply;
+}
+
+Reply guarded(const std::function<Reply()> &answer) {
+    try {
+        return answer();
+    } catch (const std::bad_alloc &) {
+        // Whatever the request held has been freed by now.
+        Reply reply = error_reply(503, "out_of_memory", "the server ran out of memory: try again later");
+        reply.retry_after = 1;
+        return reply;
+    } catch (const std::exception &) {
+        return error_reply(500, "internal_error", "the request failed unexpectedly");
+    }
 }
 
 Reply RenderService::render(std::string_view body) {
@@ -160,9 +177,15 @@ Reply RenderService::render(std::string_view body) {
         }
     }
 
+    // One deadline for parsing and rendering together.
+    const auto deadline = start + config_.render_timeout;
     Template parsed;
     TemplateError template_error;
-    if (!parsed.parse(source, template_error, config_.max_nesting)) {
+    if (!parsed.parse(source, template_error, config_.max_nesting, deadline)) {
+        if (template_error.kind == TemplateError::Kind::deadline) {
+            return fail(error_reply(422, "render_timeout", template_error.message,
+                                    ErrorPosition{template_error.position.line, template_error.position.column}));
+        }
         return fail(error_reply(422, "template_invalid", template_error.message,
                                 ErrorPosition{template_error.position.line, template_error.position.column}));
     }
@@ -172,7 +195,7 @@ Reply RenderService::render(std::string_view body) {
     RenderLimits limits;
     limits.max_steps = config_.max_steps;
     limits.max_output = config_.max_output;
-    limits.deadline = start + config_.render_timeout;
+    limits.deadline = deadline;
     Reply reply;
     RenderError render_error;
     if (!templater::render(parsed, data.root(), format, limits, reply.body, render_error)) {

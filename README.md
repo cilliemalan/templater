@@ -86,10 +86,15 @@ known.
 | 413 | `template_too_large`, `data_too_large`, `json_too_deep` | Over the other limits |
 | 422 | `template_invalid` | The template does not parse |
 | 422 | `render_failed` | A helper failed, such as `formatDate` given an invalid date |
-| 422 | `step_limit`, `output_too_large`, `render_timeout` | The render went over a limit |
+| 422 | `step_limit`, `output_too_large`, `render_timeout` | The render went over a limit. `render_timeout` covers parsing and rendering together |
+| 500 | `internal_error` | The request failed unexpectedly. Only that request fails |
+| 503 | `out_of_memory` | The server ran out of memory for this request, with `Retry-After` |
 
 A connection serves one request at a time; open more connections for parallel
-renders. Bodies may be sent with `Content-Length` or chunked.
+renders. Each request is parsed, rendered and answered on the one event-loop
+thread as soon as its body is complete, with no queue, so a slow render delays
+the others by at most the render timeout. A request whose connection closes
+before it is answered is logged with `status=0 error=aborted`. Bodies may be sent with `Content-Length` or chunked.
 
 ## Configuration
 

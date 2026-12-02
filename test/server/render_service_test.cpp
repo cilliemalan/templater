@@ -7,7 +7,10 @@
 
 #include <stdlib.h>
 
+#include <chrono>
 #include <filesystem>
+#include <new>
+#include <stdexcept>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,11 +18,18 @@
 namespace {
 
 namespace fs = std::filesystem;
+
 using templater::Config;
 using templater::RenderService;
 using templater::Reply;
 using templater::TemplateCache;
 using templater::template_hash;
+
+Reply render_ok() {
+    Reply reply;
+    reply.body = "ok";
+    return reply;
+}
 
 
 class RenderServiceTest : public testing::Test {
@@ -173,6 +183,31 @@ TEST_F(RenderServiceTest, EnforcesTheRenderLimits) {
     EXPECT_EQ(render(R"({"template": "{{#if a}}{{#if b}}{{/if}}{{/if}}"})").status, 200);
     expect_error(render(R"({"template": "{{#if a}}{{#if b}}{{#if c}}{{/if}}{{/if}}{{/if}}"})"), 422,
                  "template_invalid");
+}
+
+TEST_F(RenderServiceTest, TheDeadlineCoversParsing) {
+    config_.render_timeout = std::chrono::milliseconds(0);
+    open();
+    std::string source;
+    for (int i = 0; i < 1000; ++i) source += "a{{b}}";
+    const Reply reply = render(R"({"template": ")" + source + "\"}");
+    expect_error(reply, 422, "render_timeout");
+    EXPECT_NE(reply.body.find("parsing took longer"), std::string::npos) << reply.body;
+    EXPECT_EQ(reply.hash, template_hash(source));
+    // It did not parse, so it is not cached.
+    EXPECT_FALSE(cache_->lookup(template_hash(source)));
+}
+
+TEST_F(RenderServiceTest, GuardedFailsOnlyTheRequest) {
+    Reply reply = templater::guarded([]() -> Reply { throw std::bad_alloc(); });
+    expect_error(reply, 503, "out_of_memory");
+    EXPECT_EQ(reply.retry_after, 1);
+    reply = templater::guarded([]() -> Reply { throw std::runtime_error("secret"); });
+    expect_error(reply, 500, "internal_error");
+    EXPECT_EQ(reply.body.find("secret"), std::string::npos);
+    EXPECT_EQ(reply.retry_after, 0);
+    EXPECT_EQ(templater::status_line(500), "500 Internal Server Error");
+    EXPECT_EQ(templater::guarded([] { return render_ok(); }).status, 200);
 }
 
 TEST_F(RenderServiceTest, ErrorMessagesAreValidJson) {

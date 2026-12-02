@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -400,6 +401,27 @@ TEST(Template, LimitsNesting) {
     const std::string nest_calls = "{{or a " + nested(100000, "(or a ", ")") + "}}";
     EXPECT_EQ(parsed(nest_calls), "1:392" + deep + "64 deep");
     EXPECT_EQ(parsed(nested(100000, "{{#a}}", "{{/a}}")), "1:385" + deep + "64 deep");
+}
+
+TEST(Template, StopsAtItsDeadline) {
+    std::string source;
+    for (int i = 0; i < 1000; ++i) source += "a{{b}}";
+    Template result;
+    TemplateError error;
+    // A deadline already past is noticed within a few hundred tags.
+    ASSERT_FALSE(result.parse(source, error, Template::default_max_nesting, std::chrono::steady_clock::now()));
+    EXPECT_EQ(error.kind, TemplateError::Kind::deadline);
+    EXPECT_EQ(error.message, "parsing took longer than the time allowed");
+    EXPECT_EQ(error.position.line, 1u);
+    EXPECT_GT(error.position.column, 1u);
+    EXPECT_EQ(result.root(), nullptr);
+    // A short template is never checked, and an invalid one is invalid.
+    EXPECT_TRUE(result.parse("a{{b}}", error, Template::default_max_nesting, std::chrono::steady_clock::now()));
+    ASSERT_FALSE(result.parse("{{", error, Template::default_max_nesting, std::chrono::steady_clock::now()));
+    EXPECT_EQ(error.kind, TemplateError::Kind::invalid);
+    // Time enough.
+    EXPECT_TRUE(result.parse(source, error, Template::default_max_nesting,
+                             std::chrono::steady_clock::now() + std::chrono::seconds(60)));
 }
 
 // Every prefix is either valid or an error. Mainly for the sanitizers.

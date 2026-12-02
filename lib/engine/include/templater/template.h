@@ -2,6 +2,8 @@
 
 #include "templater/ast.h"
 
+#include <chrono>
+#include <cstdint>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -16,6 +18,12 @@ struct Position {
 
 // Where and why a template is invalid.
 struct TemplateError {
+    enum class Kind : std::uint8_t {
+        invalid,  // the template is not valid
+        deadline, // parsing ran past its deadline: `position` is where it stopped
+    };
+
+    Kind kind = Kind::invalid;
     Position position;
     std::string message;
 };
@@ -37,8 +45,10 @@ public:
     // Parses `source`, which must be valid UTF-8. Blocks and subexpressions may
     // be nested up to `max_nesting` deep, counted together. On failure, returns
     // false, sets `error` and leaves this template unchanged. The size is
-    // limited only to 4 GiB.
-    bool parse(std::string source, TemplateError &error, std::size_t max_nesting = default_max_nesting);
+    // limited only to 4 GiB. Parsing takes time linear in the size, and
+    // `deadline` is a backstop, checked now and then.
+    bool parse(std::string source, TemplateError &error, std::size_t max_nesting = default_max_nesting,
+               std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max());
 
     // The first statement. Null for an empty template.
     const Statement *root() const;

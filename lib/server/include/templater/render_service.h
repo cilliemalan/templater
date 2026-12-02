@@ -3,6 +3,7 @@
 #include "templater/config.h"
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@ struct Reply {
     std::string hash;              // the template hash, when known; sent as Template-Hash
     std::size_t template_bytes = 0;
     std::size_t output_bytes = 0;
+    int retry_after = 0; // seconds, sent as Retry-After when not 0
 };
 
 // A reply carrying the error {"error": code, "message": message}, with the line
@@ -30,6 +32,11 @@ struct ErrorPosition {
 };
 Reply error_reply(int status, std::string_view code, std::string_view message,
                   std::optional<ErrorPosition> position = std::nullopt);
+
+// The reply of `answer`, or when it throws, an error reply in its place: 503
+// for allocation failure, and 500 for any other exception. Either fails only
+// this one request.
+Reply guarded(const std::function<Reply()> &answer);
 
 // The HTTP reason phrase of a status that we send, such as "404 Not Found".
 std::string_view status_line(int status);

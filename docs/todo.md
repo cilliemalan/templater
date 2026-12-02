@@ -146,14 +146,14 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 
 ## 6. Limits and overload
 
-- [ ] Everything runs on the event-loop thread. Once a body is complete, parse, render and respond synchronously, with no queue.
-- [ ] Apply the wall-clock deadline to template parsing as well as rendering. Calibrate the step budget and deadline from the phase 2 benchmark: a maximum-size legitimate template must fit comfortably.
-- [ ] Register `onAborted` while a body is arriving, and drop the request's state when it fires.
+- [x] Everything runs on the event-loop thread. Once a body is complete, parse, render and respond synchronously, with no queue.
+- [x] Apply the wall-clock deadline to template parsing as well as rendering. Calibrate the step budget and deadline from the phase 2 benchmark: a maximum-size legitimate template must fit comfortably.
+- [x] Register `onAborted` while a body is arriving, and drop the request's state when it fires.
 - [ ] Enforce the connection cap with `filter`, and the body and response caps with `503`. Release every reservation on every path, including aborts.
 - [ ] Count responses still unsent to slow clients against the response cap.
 - [ ] One request at a time per connection, no pipelining. Clients wanting parallel renders open more connections. uWebSockets already closes a connection that sends a request while another is pending: test and document it.
 - [ ] uWebSockets hard-codes a 10 s idle timeout and resets it as body bytes arrive. Accept and document it, and add our own total deadline for receiving a request.
-- [ ] Catch allocation failure and exceptions around each request: fail that request only.
+- [x] Catch allocation failure and exceptions around each request: fail that request only.
 - [ ] Graceful shutdown on SIGTERM or SIGINT, with handlers installed explicitly because we run as PID 1: stop accepting, finish requests already arriving or being sent within the grace period, exit 0. A second signal exits immediately.
 - [ ] Fix `Server::stop()` as needed. It currently closes every connection at once.
 - [ ] Signal handlers only set a flag that an event-loop timer checks. `Loop::defer` takes a lock and is unsafe in a signal handler.
