@@ -159,7 +159,7 @@ Templates live on disk so process memory does not grow. The OS page cache decide
 - [x] Graceful shutdown on SIGTERM or SIGINT, with handlers installed explicitly because we run as PID 1: stop accepting, finish requests already arriving or being sent within the grace period, exit 0. A second signal exits immediately.
 - [x] Fix `Server::stop()` as needed. It currently closes every connection at once.
 - [x] Signal handlers only set a flag that an event-loop timer checks. `Loop::defer` takes a lock and is unsafe in a signal handler.
-- [ ] Tests: aborts at every stage, overload, shutdown under load, and the hostile-template suite over HTTP. Other requests may be delayed by a deadline's length, but must succeed.
+- [x] Tests: aborts at every stage, overload, shutdown under load, and the hostile-template suite over HTTP. Other requests may be delayed by a deadline's length, but must succeed.
 
 ## 7. TLS and authentication
 
